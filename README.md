@@ -1,0 +1,55 @@
+# 给新手的第一个 GWAS Skill
+
+手里已有 VCF 和 Excel 表型表时，先走 [自己的数据快速入门](QUICKSTART.md)。
+
+给 Linux 服务器上的 AI 智能体使用的中文 GWAS 教学与排错 Skill。仓库根目录包含 SKILL.md、gwas.py 和 diagnose.py。将这三个文件连同 README 放在你自己的 Git 仓库根目录即可分发。
+
+## 从仓库安装
+
+在服务器运行以下 Bash 命令，将提示中的地址换成发布者提供的 Git 克隆地址。默认安装到当前用户的个人技能目录：
+
+~~~bash
+read -r -p 'Skill 仓库 Git 地址: ' repo
+dest="$HOME/.agents/skills/marees-gwas"
+mkdir -p "$(dirname "$dest")"
+git clone "$repo" "$dest"
+python3 "$dest/gwas.py" --help
+python3 "$dest/diagnose.py" --help
+~~~
+
+重新开启智能体会话。也可以克隆到任意工作目录，直接告诉智能体：“读取这个目录的 SKILL.md，按里面的方法帮我排查。”这种用法只需要智能体能够读取该目录并执行本机命令。
+
+## 对智能体说什么
+
+“我的 Slurm 作业 12345 失败了。工作目录是 /data/project/run1，日志是 /data/project/run1/assoc.log。请使用 marees-gwas 读取日志，找出最早导致失败的错误，检查输入，并给我一条能在当前服务器运行的修正命令。”
+
+## 命令行验证
+
+日志检查只需 Python 3.8+。模拟演练另需 Linux 版 PLINK 1.9，命令名为 plink。服务器通过 module 提供时，先加载本机对应模块。
+
+~~~bash
+python3 "$dest/diagnose.py" /path/to/assoc.log
+python3 "$dest/gwas.py" demo --out first-demo
+~~~
+
+将日志路径替换成真实文件；demo 输出目录必须尚未存在。工具与数据在本机运行。完整分析范围、数据要求、上游教程和结果说明见 [SKILL.md](SKILL.md)。
+
+服务器没有智能体时，在 Linux 终端运行以下命令，把生成的 report.json 交给本地 AI。出错时同样会生成报告，其中包含失败阶段、日志摘要和相关路径。已有输出目录会触发检查错误，请使用新的目录名。
+
+~~~bash
+python3 "$dest/gwas.py" --plink /path/to/plink demo --out demo01 --json > report.json
+~~~
+
+PLINK 1.9 可从 [官方下载页](https://www.cog-genomics.org/plink/1.9/) 选择与服务器系统匹配的版本，解压后运行 ./plink --version 验证。真实队列可用 run --bfile PREFIX --model linear 或 logistic，另可用 --pcs 设置主成分数。每阶段的计数保存在 counts.tsv。
+
+本地 AI 使用示例：“附件是服务器生成的 report.json。请先确认运行状态；失败时引用原始错误并给出下一条检查命令，成功时说明筛掉多少样本和位点、显著位点数及最强关联。需要服务器上的其他文件时告诉我具体文件名。”
+
+[GWAS 全流程参考](WORKFLOW.md)列出各阶段的输入、产物与工具。新增 audit.py，可直接审查已有作业的多份日志、表型和协变量匹配、关联表，无需安装 PLINK 或重跑 GWAS。
+
+## 参考与致谢
+
+- Andries T. Marees 等人的 GWAS 教程提供了基础质控、群体分层、关联检验和 PRS 的教学框架。本项目参考了前三部分的操作顺序，并将 PRS 保留在后续分析指南中。 [教程仓库](https://github.com/MareesAT/GWA_tutorial) · [配套论文](https://doi.org/10.1002/mpr.1608)
+- PLINK 1.9 提供基因型转换、质控、PCA 和回归计算。本项目的 Python 脚本调用用户自行安装的 PLINK，并整理输入、日志和结果。 [PLINK 1.9 文档](https://www.cog-genomics.org/plink/1.9/)
+- firstsun-dev 的 Book Distiller 提供了把教程提炼成可复用 Skill 的方法。 [Book Distiller](https://github.com/firstsun-dev/skills/tree/main/custom/basic/book-distiller)
+
+已在 Windows 上用模拟 VCF 和 PLINK 1.9 跑通线性回归与逻辑回归。Linux 和 Slurm 尚未端到端实测。
