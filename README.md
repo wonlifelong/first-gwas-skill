@@ -52,4 +52,18 @@ PLINK 1.9 可从 [官方下载页](https://www.cog-genomics.org/plink/1.9/) 选�
 - PLINK 1.9 提供基因型转换、质控、PCA 和回归计算。本项目的 Python 脚本调用用户自行安装的 PLINK，并整理输入、日志和结果。 [PLINK 1.9 文档](https://www.cog-genomics.org/plink/1.9/)
 - firstsun-dev 的 Book Distiller 提供了把教程提炼成可复用 Skill 的方法。 [Book Distiller](https://github.com/firstsun-dev/skills/tree/main/custom/basic/book-distiller)
 
-已在 Windows 上用模拟 VCF 和 PLINK 1.9 跑通线性回归与逻辑回归。Linux 和 Slurm 尚未端到端实测。
+已在 Windows 上用模拟 VCF 和 PLINK 1.9 跑通线性回归与逻辑回归。Linux 和 Slurm 尚未端到端实测。## 候选位点群体敏感性复查
+
+在仓库根目录运行以下命令，需要 Python 3 和 NumPy。
+
+    python stress.py --input maize.csv --draws 100 --out maize-results.json
+    python validate.py --input maize.csv --repeats 100 --draws 100 --out calibration.csv
+
+输入 CSV 包含 sample_id、group、trait 和每个候选标记的 0/1/2 剂量。每行一个独立材料，性状为连续数值。每次分析按位点筛选非缺失材料。结果含各组样本数、携带人数、等位基因数、组固定效应模型的效应与 HC1 标准误，以及等量随机剔除的效应分布。validate.py 用完整设计矩阵核对相同模型的基线，并比较有无预设组别效应差异时，整家系与逐材料删样的超界频率。整家系参照目前仅用于模拟基准。
+
+玉米案例使用 GAPIT 的 mdp_traits.txt 与 mdp_genotype_test.hmp.txt（https://zzlab.net/GAPIT/data/）。选择有穗位高记录的材料，按文件顺序取 1 号染色体上前三个通过缺失率与变异度筛选的双等位标记，用其他染色体的标记计算 PC1 并按三分位数分组。这是人为定义的遗传梯度分组。第二个列出等位基因为计数等位基因。重建输入可运行：
+
+    python maize_example.py mdp_traits.txt mdp_genotype_test.hmp.txt maize.csv
+
+当前基线仅涵盖群体固定效应模型。输入 GWAS 如果另含协变量或亲缘矩阵，需要另行对齐模型。示例不作显著位点发现或独立复现声明。
+

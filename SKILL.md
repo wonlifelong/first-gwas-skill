@@ -128,3 +128,5 @@ python3 gwas.py run --bfile cohort --model linear --out quantitative01 --json
 ## 按需进入全流程
 
 [GWAS 全流程参考](WORKFLOW.md)覆盖研究设计、数据准备、质控、关联、结果复核和后续分析，并标出每阶段的执行方式。已有文件优先用 audit.py 的 inputs、logs 或 results。服务器上由用户执行命令，本地智能体可用生成的 JSON、原命令和本指南辅助排查。
+
+候选位点的群体敏感性复查和公开玉米案例见 README 末节。
