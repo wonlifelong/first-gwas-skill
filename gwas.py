@@ -9,6 +9,7 @@ import shutil
 import subprocess
 import sys
 from pathlib import Path
+from probability import json_p, parse_p, threshold_p
 
 
 def inspect(prefix):
@@ -59,8 +60,9 @@ def main(report):
         s.add_argument("--pcs", type=int, default=10)
         s.add_argument("--chr-set", type=int, help="Diploid nonhuman autosome count")
         s.add_argument("--species", choices=["human", "nonhuman"], default="human")
-        for flag in ("geno", "mind", "maf", "hwe", "threshold", "ld-r2"):
+        for flag in ("geno", "mind", "maf", "hwe", "ld-r2"):
             s.add_argument("--" + flag, type=float)
+        s.add_argument("--threshold")
         s.add_argument("--ld-window", type=int, default=50)
         s.add_argument("--ld-step", type=int, default=5)
         s.add_argument("--skip-related", action="store_true")
@@ -85,13 +87,11 @@ def main(report):
                 raise ValueError(f"--{flag} must be in [0, {maximum}]")
             if value:
                 filters.extend(["--" + flag, str(value)])
-    if a.threshold is not None and not 0 < a.threshold <= 1:
-        raise ValueError("--threshold must be in (0,1]")
-    threshold = a.threshold if a.threshold is not None else (None if nonhuman else 5e-8)
+    threshold = None if nonhuman and a.threshold is None else threshold_p(a.threshold or "5e-8")
     ld_r2 = .2 if a.ld_r2 is None else a.ld_r2
     if not 0 < ld_r2 <= 1 or not 1 <= a.ld_step <= a.ld_window:
         raise ValueError("Invalid LD pruning parameters")
-    report.update(species=a.species, threshold=threshold, model=a.model, qc_flags=filters)
+    report.update(species=a.species, threshold=json_p(threshold) if threshold is not None else None, model=a.model, qc_flags=filters)
     chr_args = ["--chr-set", str(a.chr_set), "no-x", "no-y", "no-xy", "no-mt"] if nonhuman else []
     if a.pcs < 1:
         raise ValueError("--pcs must be positive")
@@ -185,21 +185,31 @@ def main(report):
     with result.open() as f:
         header = f.readline().split()
         pi, test = header.index("P"), header.index("TEST")
-        rows = (line.split() for line in f)
-        ranked = heapq.nsmallest(20, (r for r in rows if r[test]=="ADD" and
-                                 r[pi]!="NA" and math.isfinite(float(r[pi]))),
-                                 key=lambda r: float(r[pi]))
+        hits = zero_p = 0
+
+        def scored_rows():
+            nonlocal hits, zero_p
+            for number, line in enumerate(f, 2):
+                row = line.split()
+                if not row:
+                    continue
+                if len(row) != len(header):
+                    raise ValueError(f"Invalid association row at line {number}")
+                if row[test] != "ADD":
+                    continue
+                value = parse_p(row[pi])
+                if value is None:
+                    continue
+                zero_p += value == 0
+                hits += threshold is not None and value < threshold
+                yield value, row
+
+        ranked = [row for _, row in heapq.nsmallest(20, scored_rows(), key=lambda pair: pair[0])]
     if not ranked:
         raise ValueError("No valid additive tests; inspect phenotype and association.log")
     (a.out/"top20.tsv").write_text("\n".join("\t".join(r) for r in [header,*ranked])+"\n")
     report["top_hit"] = dict(zip(header, ranked[0]))
-    with result.open() as f:
-        next(f)
-        hits = 0
-        for line in f:
-            row = line.split()
-            if row[test] == "ADD" and row[pi] != "NA" and threshold is not None and float(row[pi]) < threshold:
-                hits += 1
+    report["reported_zero_p"] = zero_p
     report["genome_wide_sig_hits"] = hits if threshold is not None else None
     for key,file in (("top20","top20.tsv"),("counts","counts.tsv"),("association",result.name)):
         report["artifacts"][key] = str((a.out/file).resolve())

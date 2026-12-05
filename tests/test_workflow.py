@@ -1,5 +1,6 @@
 import argparse
 import csv
+from decimal import Decimal
 import json
 from pathlib import Path
 import tempfile
@@ -15,7 +16,7 @@ from audit import results, sample_table
 from gwas import validate_trait
 from plot import Output, main, draw_association, draw_pca
 from plot_data import association, chromosome_order, ranks
-from stress import audit, fit, chi_square_sf
+from stress import audit, fit, chi_square_sf, test_interaction
 
 
 class WorkflowTests(unittest.TestCase):
@@ -85,6 +86,69 @@ class WorkflowTests(unittest.TestCase):
             table = list(csv.DictReader(stream, delimiter="\t"))
         np.testing.assert_allclose([float(row["P_BH"]) for row in table], [.02, .04, .04, .008])
         np.testing.assert_allclose([float(row["P_BONFERRONI"]) for row in table], [.04,.16,.12,.008])
+
+    def test_underflow_preserves_rank_corrections_and_threshold(self):
+        table = self.file("extreme", "CHR SNP BP TEST P\n1 a 1 ADD 1e-400\n"
+                          "1 b 2 ADD 1e-550\n1 c 3 ADD 1e-450\n")
+        target = self.root / "adjusted.tsv"
+        report = results(argparse.Namespace(file=table, threshold="1e-500", adjust_out=target))
+        self.assertEqual(report["top_hit"]["SNP"], "b")
+        self.assertEqual(report["top_hit"]["P"], "1E-550")
+        self.assertEqual(report["significant_rows"], 1)
+        with target.open() as stream:
+            result_rows = list(csv.DictReader(stream, delimiter="\t"))
+        self.assertEqual([Decimal(row["P_BH"]) for row in result_rows],
+                         [Decimal("1e-400"), Decimal("3e-550"), Decimal("1.5e-450")])
+
+        fig, axis = plt.subplots()
+        self.addCleanup(plt.close, fig)
+        args = argparse.Namespace(input=table, kind="qq", p_floor=1e-300, test="ADD",
+                                  chrom=None, snp=None, pos=None, p=None, band=False,
+                                  lambda_gc=True, linewidth=1, size=10, alpha=1)
+        out = self.output()
+        draw_association(args, axis, out)
+        self.assertTrue(np.isfinite(out.meta["lambda_gc"]))
+        with (self.root/"data.tsv").open() as stream:
+            plot_rows = list(csv.DictReader(stream, delimiter="\t"))
+        self.assertEqual([Decimal(row["fdr"]) for row in plot_rows],
+                         [Decimal(row["P_BH"]) for row in result_rows])
+        table.write_text("CHR SNP BP TEST P\n1 z 1 ADD 0\n1 b 2 ADD 1e-550\n")
+        draw_association(args, axis, self.output())
+        report = results(argparse.Namespace(file=table, threshold="1e-500"))
+        self.assertTrue(report["top_hit"]["P_reported_zero"])
+        self.assertEqual(report["reported_zero_p"], 1)
+
+    def test_interaction_against_joint_design_matrix(self):
+        groups = np.repeat(["A", "B", "C"], 8)
+        dosage = np.tile([0., 1., 0., 2., 0., 0., 2., 1.], 3)
+        trait = (.4 + (groups == "B")) * dosage + np.random.default_rng(63).normal(size=24)
+        out = test_interaction(groups, dosage, trait)
+        categories = np.column_stack([groups == group for group in ("A", "B", "C")])
+        design = np.column_stack([categories, dosage[:, None] * categories])
+        inv = np.linalg.pinv(design)
+        beta = inv @ trait
+        residuals = trait - design @ beta
+        scored = inv * residuals
+        cov = (scored @ scored.T) * len(trait) / (len(trait)-design.shape[1])
+        contrast = np.array([[0, 0, 0, -1, 1, 0], [0, 0, 0, -1, 0, 1]])
+        delta = contrast @ beta
+        expected = delta @ np.linalg.solve(contrast @ cov @ contrast.T, delta)
+        self.assertAlmostEqual(out["wald"], expected)
+
+    def test_single_carrier_and_family_dependence(self):
+        group = np.repeat(["A", "B"], 8)
+        dosage = np.tile([0., 0., 0., 1., 1., 1., 2., 2.], 2)
+        family = np.repeat(np.arange(8), 2)
+        y = dosage + np.repeat(np.arange(8) * .8, 2) + np.arange(16) % 3 / 10
+        out = audit(group, y, dosage, 30, 25, family)
+        self.assertEqual(out["interaction"]["status"], "family_dependence_unmodeled")
+        self.assertIsNone(out["interaction"]["p"])
+        self.assertEqual(out["groups"]["A"]["family_reference"]["status"], "ok")
+        dosage[:8] = [0, 0, 0, 0, 0, 0, 0, 1]
+        out = test_interaction(group, dosage, y)
+        self.assertEqual(out["status"], "sparse_allele_support")
+        self.assertIsNone(out["p"])
+        self.assertIsNotNone(out["group_estimates"]["A"]["beta"])
 
     def test_pca_denominator_and_ids(self):
         path = self.file("pca", "F A 0 1\nF B 1 2\n")

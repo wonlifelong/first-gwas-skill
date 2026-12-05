@@ -11,9 +11,10 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import numpy as np
 import scipy
-from scipy import stats
+from scipy import special, stats
+from probability import adjusted_p, threshold_p
 
-from plot_data import association, chromosome_order, eigenvectors, ranks, read_table
+from plot_data import association, chromosome_order, eigenvectors, read_table
 
 COLORS = ["#0072B2", "#E69F00", "#009E73", "#CC79A7", "#D55E00", "#56B4E9"]
 MARKERS = ["o", "s", "^", "D", "v", "P"]
@@ -26,9 +27,9 @@ def draw_association(args, ax, out):
     out.table("excluded", excluded, ["line", "chrom", "snp", "pos", "p_raw", "reason"])
     if not rows:
         raise ValueError("No valid association tests; see excluded.tsv")
-    p = np.array([r["p"] for r in rows])
-    for row, q in zip(rows, ranks(p)):
-        row.update(fdr=float(q), bonferroni=min(1, row["p"] * len(rows)))
+    p = [row["p"] for row in rows]
+    for row, (bonferroni, bh) in zip(rows, adjusted_p(p)):
+        row.update(fdr=bh, bonferroni=bonferroni)
     if any(r["zero_censored"] for r in rows):
         observed = max((r["neglog10"] for r in rows if not r["zero_censored"]), default=0)
         for row in rows:
@@ -36,7 +37,7 @@ def draw_association(args, ax, out):
                 row["neglog10"] = max(zero_level, observed)
         out.meta["zero_p_note"] = "Reported zeros censored at plotting ceiling; exact P unknown"
     if args.kind == "qq":
-        ordered = sorted(rows, key=lambda row: row["neglog10"], reverse=True)
+        ordered = sorted(rows, key=lambda row: row["p"])
         n = len(ordered)
         order = np.arange(1, n + 1)
         expected = -np.log10(order / (n + 1))
@@ -54,11 +55,12 @@ def draw_association(args, ax, out):
         ax.plot([0, end], [0, end], color="0.45", linewidth=args.linewidth)
         ax.scatter(expected, observed, s=args.size, alpha=args.alpha, rasterized=n > 50000)
         if args.lambda_gc:
-            positive = p > 0
-            if not positive.all():
-                out.meta["lambda_gc_note"] = "Omitted because some P values are unrepresentable as positive floats"
+            if not all(p):
+                out.meta["lambda_gc_note"] = "Omitted because the input contains reported zero P values"
             else:
-                value = float(np.median(stats.chi2.isf(p, 1)) / stats.chi2.ppf(.5, 1))
+                log_half_p = -np.array([row["neglog10"] for row in rows]) * math.log(10) - math.log(2)
+                chi_square = special.ndtri_exp(log_half_p) ** 2
+                value = float(np.median(chi_square) / stats.chi2.ppf(.5, 1))
                 out.meta["lambda_gc"] = value
                 ax.set_title(f"λGC = {value:.3f} (1 df)")
         ax.set(xlabel="Expected −log₁₀(P)", ylabel="Observed −log₁₀(P)")
@@ -82,12 +84,12 @@ def draw_association(args, ax, out):
             for row, x in zip(subset, xs):
                 row["x"] = x
             offset += end
-        selected = {row["line"] for row in sorted(rows, key=lambda row: -row["neglog10"])[:args.top]}
+        selected = {row["line"] for row in sorted(rows, key=lambda row: row["p"])[:args.top]}
         for row in rows:
             if row["line"] in selected or row["snp"] in args.label:
                 ax.annotate(row["snp"], (row["x"], row["neglog10"]), fontsize=8)
         if args.fdr:
-            passing = [r for r in rows if r["fdr"] <= args.fdr]
+            passing = [r for r in rows if r["fdr"] <= threshold_p(args.fdr)]
             if passing:
                 ax.scatter([r["x"] for r in passing], [r["neglog10"] for r in passing],
                            facecolors="none", edgecolors=args.colors[-1], s=args.size * 2,
@@ -95,7 +97,7 @@ def draw_association(args, ax, out):
         thresholds = [(args.threshold, "Specified P"), (args.bonferroni / len(rows), "Bonferroni")]
         for value, label in thresholds:
             if value:
-                ax.axhline(-math.log10(value), linestyle="--", color="0.35",
+                ax.axhline(-float(threshold_p(value).log10()), linestyle="--", color="0.35",
                            linewidth=args.linewidth, label=f"{label} = {value:.3g}")
         if ax.get_legend_handles_labels()[0]:
             ax.legend()
@@ -176,10 +178,12 @@ def draw_stress(args, ax, out):
             ax.errorbar(beta, i, xerr=[[beta-lo], [hi-beta]], fmt="o",
                         color=args.colors[0], linewidth=args.linewidth, capsize=3)
             labels[-1] += f"  SE={estimate['se']:.3g}"
+            if estimate.get("sparse_allele_support"):
+                labels[-1] += "  (sparse allele support)"
         ax.axvline(0, color="0.45", linewidth=args.linewidth)
         ax.set_yticks(range(len(labels)), labels)
         ax.set_ylim(len(labels) - .5, -.5)
-        ax.set_xlabel("Allele dosage effect β (95% CI)")
+        ax.set_xlabel("Allele dosage effect β (nominal 95% HC1 interval)")
         p, holm = interaction["p"], interaction["p_holm"]
         out.meta["interaction"] = {"status": interaction["status"], "p": p, "p_holm": holm}
         ax.set_title(f"{args.locus}: interaction " + (f"P={p:.3g}, Holm={holm:.3g}"
@@ -312,9 +316,9 @@ def parser_for_plot():
         sub.add_argument("--band", action="store_true")
         sub.add_argument("--lambda-gc", action="store_true", help="Assert that tests use a 1-df reference")
         sub.add_argument("--chrom-order", nargs="+")
-        sub.add_argument("--threshold", type=probability)
+        sub.add_argument("--threshold", type=threshold_p)
         sub.add_argument("--bonferroni", type=probability, default=0)
-        sub.add_argument("--fdr", type=probability)
+        sub.add_argument("--fdr", type=threshold_p)
         sub.add_argument("--label", nargs="*", default=[])
         sub.add_argument("--top", type=int, default=0)
         sub.set_defaults(draw=draw_association)

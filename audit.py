@@ -9,6 +9,7 @@ import re
 
 from diagnose import RULES
 from gwas import inspect
+from probability import adjusted_p, json_p, parse_p, threshold_p
 
 
 def sample_table(path, fields):
@@ -97,6 +98,9 @@ def logs(args):
 def results(args):
     total = valid = hits = 0
     best = None
+    best_p = None
+    zero_p = 0
+    threshold = threshold_p(args.threshold)
     adjustable = [] if getattr(args, "adjust_out", None) else None
     with args.file.open(encoding="utf-8-sig") as stream:
         header = stream.readline().split()
@@ -110,31 +114,30 @@ def results(args):
             if row[test] != "ADD":
                 continue
             total += 1
-            if row[p].upper() in {"NA", "NAN", "."}:
+            try:
+                value = parse_p(row[p])
+            except ValueError as error:
+                raise ValueError(f"Line {number}: {error}") from error
+            if value is None:
                 continue
-            value = float(row[p])
-            if not 0 <= value <= 1:
-                raise ValueError(f"Invalid P value at line {number}")
+            zero_p += value == 0
             valid += 1
             if adjustable is not None:
                 adjustable.append((value, number, row))
-            hits += value < args.threshold
-            if best is None or value < best["P"]:
+            hits += value < threshold
+            if best_p is None or value < best_p:
+                best_p = value
                 best = dict(zip(header, row))
-                best["P"] = value
+                best.update(P=json_p(value), P_raw=row[p], P_reported_zero=value == 0)
     if adjustable:
-        adjusted = {}
-        tail = 1.
-        for rank, (value, number, _) in enumerate(sorted(adjustable, reverse=True), 1):
-            tail = min(tail, value * valid / (valid - rank + 1))
-            adjusted[number] = tail
+        adjusted = adjusted_p([value for value, _, _ in adjustable])
         with args.adjust_out.open("x", encoding="utf-8", newline="") as stream:
             writer = csv.writer(stream, delimiter="\t")
             writer.writerow(["input_line", *header, "P_BONFERRONI", "P_BH"])
-            for value, number, row in adjustable:
-                writer.writerow([number, *row, min(1., value * valid), adjusted[number]])
+            for (_, number, row), (bonferroni, bh) in zip(adjustable, adjusted):
+                writer.writerow([number, *row, bonferroni, bh])
     return dict(add_tests=total, valid_tests=valid, missing_tests=total-valid,
-                threshold=args.threshold, significant_rows=hits, top_hit=best,
+                threshold=json_p(threshold), significant_rows=hits, top_hit=best, reported_zero_p=zero_p,
                 has_valid_tests=valid > 0)
 
 
@@ -153,15 +156,13 @@ def main():
     log_parser.set_defaults(handler=logs)
     result_parser = commands.add_parser("results")
     result_parser.add_argument("file", type=Path)
-    result_parser.add_argument("--threshold", type=float, default=5e-8)
+    result_parser.add_argument("--threshold", default="5e-8")
     result_parser.add_argument("--adjust-out", type=Path, help="New TSV for Bonferroni and BH results")
     result_parser.set_defaults(handler=results)
     args = parser.parse_args()
     try:
         if args.command == "inputs" and bool(args.covar) != bool(args.covar_cols):
             raise ValueError("--covar and --covar-cols must be supplied together")
-        if args.command == "results" and not 0 < args.threshold <= 1:
-            raise ValueError("--threshold must be in (0, 1]")
         report = args.handler(args)
         blocked = report.get("ready_for_association") is False or report.get("has_valid_tests") is False
         print(json.dumps(dict(status="blocked" if blocked else "success", **report), allow_nan=False))

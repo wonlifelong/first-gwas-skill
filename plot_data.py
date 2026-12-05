@@ -1,6 +1,7 @@
 """Table readers and statistical transformations used by plot.py."""
 import csv
-from decimal import Decimal, InvalidOperation
+from decimal import DecimalException
+from probability import parse_p
 import re
 
 import numpy as np
@@ -62,18 +63,23 @@ def association(path, overrides, zero_floor, test):
             elif token.upper() in MISSING:
                 reason = "missing_p"
             else:
-                probability = Decimal(token)
-                if not probability.is_finite() or not 0 <= probability <= 1:
-                    reason = "invalid_p"
-                elif int(pos) < 1 or not chrom or not snp:
+                probability = parse_p(token)
+                if int(pos) < 1 or not chrom or not snp:
                     reason = "invalid_coordinate_or_identifier"
                 else:
                     y = float(-probability.log10()) if probability else zero_floor
                     valid.append(dict(line=line, chrom=chrom, snp=snp, pos=int(pos),
-                                      p_raw=token, p=float(probability), neglog10=y,
+                                      p_raw=token, p=probability, neglog10=y,
                                       zero_censored=not probability))
-        except (InvalidOperation, ValueError):
-            reason = "invalid_p_or_position"
+        except DecimalException:
+            reason = "invalid_p"
+        except ValueError:
+            try:
+                parse_p(token)
+            except ValueError:
+                reason = "invalid_p"
+            else:
+                reason = "invalid_position"
         if reason:
             excluded.append(dict(line=line, chrom=chrom, snp=snp, pos=pos, p_raw=token, reason=reason))
     return valid, excluded

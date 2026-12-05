@@ -16,12 +16,12 @@ python plot.py sensitivity stress.json --locus SNP_ID --group GROUP --style box 
 python plot.py combine examples/panels.json --figsize 14 5 --out runs/combined
 ~~~
 
-- **关联表**支持 PLINK 1 的 CHR/SNP/BP/P 和 PLINK 2 的 #CHROM/ID/POS/P。默认只取 ADD 行。自定义列用 `--chrom`、`--snp`、`--pos`、`--p` 指定。可用 `--chrom-order` 给出完整染色体顺序。图上零 P 为上游输出后精度不足的记录，数据表保留原值并标明显示位置。非法或缺失记录进入 excluded.tsv。若检验家族包含表外结果，应使用项目预定的 `--threshold`，内置校正只覆盖表内有效检验。
+- **关联表**支持 PLINK 1 的 CHR/SNP/BP/P 和 PLINK 2 的 #CHROM/ID/POS/P。默认只取 ADD 行。自定义列用 `--chrom`、`--snp`、`--pos`、`--p` 指定。可用 `--chrom-order` 给出完整染色体顺序。图上零 P 为上游输出后精度不足的记录，数据表保留原值并标明显示位置。非法或缺失记录进入 excluded.tsv。审计、关联摘要和绘图按十进制原值比较 P 并做多重校正，极小的正 P 会在 TSV 中保留。审计的 top_hit 同时报告 P_raw，正 P 若小到无法用 JSON 浮点数表达会以字符串输出。上游输出为零的行单独计数，无法从零恢复精确 P。若检验家族包含表外结果，应使用项目预定的 `--threshold`，内置校正只覆盖表内有效检验。
 - **PCA**的组别表需要 IID、group，并在 eigenvec 含 FID 时提供 FID。报告双方未匹配的数量。若知道完整谱的总方差，用 `--total-variance` 提供。只有前几项特征值时保留 PC 编号。可选椭圆描述拟合二元正态分布中 95% 的数据范围。
 - **质控图**的 `--metric` 可取 samples、variants、sample-missing、variant-missing、maf、scree、phenotype。缺失率取 PLINK 的 F_MISS，MAF 取 MAF 列，碎石图读取 eigenval。表型列用 `--column` 选择。PLINK 的 -9 等项目缺失编码应在准备绘图用表时转换为 NA。PCA 阶段的 SNP 数指剪枝面板。
 - **LD**先用 PLINK 1.9 导出区域内的配对表。按物种添加同一套染色体参数。例子中的区域和编号需要替换，运行前确认坐标与参考组装版本。省略阈值的上游输出可能删去低 LD 配对，绘图会把未提供的配对留白。r² 是相关强度，D′ 是归一化的连锁不平衡系数。
 - **森林图和删样图**读取 stress.py 的 JSON。组内 β 来自组内剂量回归，全样本 β 用组固定效应。入图的 95% CI 来自 HC1 标准误和正态近似。随机删样的 2.5% 与 97.5% 分位数是经验参考范围。超出范围提示复核，不等同于交互检验。病例对照除外，此处的候选复查针对连续性状。
-- **家系删样**可传入 `stress.py --families families.csv`，表头为 sample_id,family。每个位点按缺失筛选后，只有家系大小相等且被剔除群体可由完整家系组成时，才额外计算整家系参考。模型仍为普通固定效应回归，HC1 未校正家系内相关。
+- **家系删样**可传入 `stress.py --families families.csv`，表头为 sample_id,family。每个位点按缺失筛选后，只有家系大小相等且被剔除群体可由完整家系组成时，才额外计算整家系参考。模型仍为普通固定效应回归，HC1 区间是名义区间。若传入家系表且当前位点有同家系材料，交互检验标为 family_dependence_unmodeled，保留效应和删样结果。某个群体只有一份材料携带某一等位基因时，交互检验标为 sparse_allele_support。
 
 ~~~bash
 plink --bfile qc --chr 1 --from-bp 1000 --to-bp 100000 --r2 dprime --ld-window 100000 --ld-window-kb 100 --ld-window-r2 0 --out runs/region

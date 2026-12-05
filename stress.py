@@ -12,6 +12,7 @@ import numpy as np
 def fit(groups, dosage, trait):
     """Group-adjusted additive regression with an HC1 standard error."""
     carriers = int(np.count_nonzero(dosage > 0))
+    ref_carriers = int(np.count_nonzero(dosage < 2))
     dosage = np.asarray(dosage, dtype=float).copy()
     trait = np.asarray(trait, dtype=float).copy()
     levels = np.unique(groups)
@@ -32,11 +33,14 @@ def fit(groups, dosage, trait):
     residual = trait - beta * dosage
     score = dosage * residual
     se = math.sqrt(float(score @ score) * n / (n - len(levels) - 1)) / information
+    if not math.isfinite(beta) or not math.isfinite(se):
+        return dict(result, status="non_finite_fit")
     if se <= 0:
         return dict(result, status="zero_standard_error")
-    return dict(result, status="ok", beta=beta, se=se,
+    sparse = min(carriers, ref_carriers) < 2
+    return dict(result, status="ok", beta=beta, se=se, sparse_allele_support=sparse,
                 ci95=[beta - 1.96 * se, beta + 1.96 * se],
-                p=math.erfc(abs(beta / se) / math.sqrt(2)))
+                p=None if sparse else math.erfc(abs(beta / se) / math.sqrt(2)))
 
 
 def audit(groups, outcome, dosage, draws, seed, families=None):
@@ -44,7 +48,7 @@ def audit(groups, outcome, dosage, draws, seed, families=None):
     groups, outcome, dosage = groups[valid], outcome[valid], dosage[valid]
     families = families[valid] if families is not None else None
     baseline = fit(groups, dosage, outcome)
-    interaction = test_interaction(groups, dosage, outcome)
+    interaction = test_interaction(groups, dosage, outcome, families=families)
     comparisons = {}
     for group in sorted(set(groups)):
         keep = groups != group
@@ -118,7 +122,7 @@ def chi_square_sf(statistic, df):
     return min(tail, 1.0)
 
 
-def test_interaction(groups, dosage, outcome):
+def test_interaction(groups, dosage, outcome, families=None):
     """Test equal SNP slopes across all observed groups with a robust Wald test."""
     estimates = {}
     for group in sorted(set(groups)):
@@ -128,6 +132,10 @@ def test_interaction(groups, dosage, outcome):
               "p": None, "p_holm": None}
     if len(estimates) < 2 or any(item["status"] != "ok" for item in estimates.values()):
         return dict(result, status="not_estimable")
+    if families is not None and len(np.unique(families)) < len(families):
+        return dict(result, status="family_dependence_unmodeled")
+    if any(item["sparse_allele_support"] for item in estimates.values()):
+        return dict(result, status="sparse_allele_support")
     n = len(outcome)
     df = len(estimates) - 1
     betas = np.array([item["beta"] for item in estimates.values()])
@@ -136,7 +144,14 @@ def test_interaction(groups, dosage, outcome):
                           for item in estimates.values()]) * n / (n - 2 * len(estimates))
     differences = betas[1:] - betas[0]
     covariance = np.diag(variances[1:]) + variances[0]
-    wald = max(0.0, float(differences @ np.linalg.solve(covariance, differences)))
+    if not np.isfinite(covariance).all():
+        return dict(result, status="unstable_covariance")
+    try:
+        wald = float(differences @ np.linalg.solve(covariance, differences))
+    except np.linalg.LinAlgError:
+        return dict(result, status="unstable_covariance")
+    if not math.isfinite(wald) or wald < 0:
+        return dict(result, status="unstable_covariance")
     return dict(result, status="ok", wald=wald, df=df, p=chi_square_sf(wald, df))
 
 
