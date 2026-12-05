@@ -1,0 +1,2 @@
+# Optional candidate sensitivity analysis (core PLINK driver uses the standard library)
+numpy>=1.24

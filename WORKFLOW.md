@@ -33,3 +33,7 @@ plink --bfile qc --pheno traits.tsv --pheno-name BMI --covar covariates.tsv --co
 关联模型还需由研究设计决定。对于病例对照使用匹配编码及逻辑回归。手工命令的输出前缀应为新路径。提交 Slurm 前在小数据上试跑，失败后可同时收集调度器退出与资源信息。日志证据按文件行号报告，跨文件时间顺序须核对时间戳，无法确定时给出待检查项。分享 JSON 前检查其中的路径和日志内容。
 
 来源 [Marees GWAS 教程](https://github.com/MareesAT/GWA_tutorial) · [PLINK 1.9](https://www.cog-genomics.org/plink/1.9/)
+
+## 图表与交付
+
+用 [绘图指南](PLOTTING.md) 生成 QC、关联、群体结构和候选复查图。每张图保留所用数据、参数和运行记录。只有在数据及注释条件满足时做可选富集。用 report.py 汇总 JSON，然后写明真实观察、解释适用范围和未完成的检查。

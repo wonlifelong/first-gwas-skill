@@ -1,0 +1,19 @@
+name: GWAS checks
+on: [push, pull_request]
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    env:
+      MPLBACKEND: Agg
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: pip install -r requirements-plot.txt
+      - run: python -m unittest discover -s tests -v
+      - run: sudo apt-get update && sudo apt-get install -y plink1.9
+      - run: PLINK_BIN=plink1.9 bash examples/smoke.sh /tmp/gwas-smoke
+      - run: |
+          python stress.py --input maize.csv --out /tmp/gwas-maize.json
+          python plot.py forest /tmp/gwas-maize.json --locus PZA01271.1 --out /tmp/gwas-forest

@@ -1,5 +1,6 @@
 """Read existing GWAS inputs, logs or association output and print JSON."""
 import argparse
+import csv
 from collections import Counter, deque
 import json
 import math
@@ -60,7 +61,16 @@ def inputs(args):
         report.update(controls=values[1], cases=values[2], both_classes=len(values) == 2)
     else:
         report["trait_varies"] = len(values) > 1
-    return report
+    reasons = []
+    if not eligible:
+        reasons.append("No complete matched samples")
+    elif args.model == "logistic" and not report["both_classes"]:
+        reasons.append("Only one phenotype class remains")
+    elif args.model == "linear" and not report["trait_varies"]:
+        reasons.append("Quantitative phenotype does not vary")
+    if eligible and len(eligible) <= len(args.covar_cols or []) + 2:
+        reasons.append("Too few samples for intercept, SNP and selected covariates")
+    return dict(report, ready_for_association=not reasons, readiness_reasons=reasons)
 
 
 def logs(args):
@@ -87,6 +97,7 @@ def logs(args):
 def results(args):
     total = valid = hits = 0
     best = None
+    adjustable = [] if getattr(args, "adjust_out", None) else None
     with args.file.open(encoding="utf-8-sig") as stream:
         header = stream.readline().split()
         test, p = header.index("TEST"), header.index("P")
@@ -105,12 +116,26 @@ def results(args):
             if not 0 <= value <= 1:
                 raise ValueError(f"Invalid P value at line {number}")
             valid += 1
+            if adjustable is not None:
+                adjustable.append((value, number, row))
             hits += value < args.threshold
             if best is None or value < best["P"]:
                 best = dict(zip(header, row))
                 best["P"] = value
+    if adjustable:
+        adjusted = {}
+        tail = 1.
+        for rank, (value, number, _) in enumerate(sorted(adjustable, reverse=True), 1):
+            tail = min(tail, value * valid / (valid - rank + 1))
+            adjusted[number] = tail
+        with args.adjust_out.open("x", encoding="utf-8", newline="") as stream:
+            writer = csv.writer(stream, delimiter="\t")
+            writer.writerow(["input_line", *header, "P_BONFERRONI", "P_BH"])
+            for value, number, row in adjustable:
+                writer.writerow([number, *row, min(1., value * valid), adjusted[number]])
     return dict(add_tests=total, valid_tests=valid, missing_tests=total-valid,
-                threshold=args.threshold, significant_rows=hits, top_hit=best)
+                threshold=args.threshold, significant_rows=hits, top_hit=best,
+                has_valid_tests=valid > 0)
 
 
 def main():
@@ -129,6 +154,7 @@ def main():
     result_parser = commands.add_parser("results")
     result_parser.add_argument("file", type=Path)
     result_parser.add_argument("--threshold", type=float, default=5e-8)
+    result_parser.add_argument("--adjust-out", type=Path, help="New TSV for Bonferroni and BH results")
     result_parser.set_defaults(handler=results)
     args = parser.parse_args()
     try:
@@ -136,7 +162,11 @@ def main():
             raise ValueError("--covar and --covar-cols must be supplied together")
         if args.command == "results" and not 0 < args.threshold <= 1:
             raise ValueError("--threshold must be in (0, 1]")
-        print(json.dumps(dict(status="success", **args.handler(args)), allow_nan=False))
+        report = args.handler(args)
+        blocked = report.get("ready_for_association") is False or report.get("has_valid_tests") is False
+        print(json.dumps(dict(status="blocked" if blocked else "success", **report), allow_nan=False))
+        if blocked:
+            raise SystemExit(2)
     except (ValueError, OSError) as error:
         print(json.dumps(dict(status="error", error=str(error))))
         raise SystemExit(1)

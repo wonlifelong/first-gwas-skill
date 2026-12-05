@@ -49,7 +49,7 @@ def benchmark(repeats, draws, output):
                 hits[method] += target < low or target > high
         for name, count in zip(["individual", "whole_family"], hits):
             rows.append([shift, name, repeats, draws, count, count/repeats])
-    with output.open("w", newline="") as stream:
+    with output.open("x", newline="") as stream:
         writer = csv.writer(stream)
         writer.writerow(["extra_group_effect","reference","simulations","draws","outside","rate"])
         writer.writerows(rows)
@@ -62,5 +62,7 @@ if __name__ == "__main__":
     parser.add_argument("--draws", type=int, default=100)
     parser.add_argument("--out", type=Path, default=Path("calibration.csv"))
     args = parser.parse_args()
+    if args.repeats < 1 or args.draws < 1:
+        parser.error("repeats and draws must be positive")
     check_baseline(args.input)
     benchmark(args.repeats, args.draws, args.out)

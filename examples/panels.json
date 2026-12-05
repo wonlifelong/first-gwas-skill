@@ -1,0 +1,4 @@
+[
+  ["manhattan", "examples/variants.tsv", "--bonferroni", "0.05"],
+  ["qq", "examples/variants.tsv", "--band"]
+]

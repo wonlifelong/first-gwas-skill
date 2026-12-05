@@ -1,0 +1,5 @@
+gene	log2FoldChange	padj	baseMean
+g1	2.1	0.001	91
+g2	-1.4	0.004	45
+g3	0.2	0.95	14
+g4	0.8	0.1	65

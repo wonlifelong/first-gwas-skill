@@ -1,0 +1,4 @@
+CHR	SNP	BP	P
+chr1	rs1	100	0.001
+chr1	rs2	250	0.1
+chr2	rs3	70	0.5

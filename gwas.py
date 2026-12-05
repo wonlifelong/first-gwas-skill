@@ -33,6 +33,20 @@ def inspect(prefix):
     return len(ids), variants
 
 
+def validate_trait(prefix, model, pcs):
+    with Path(str(prefix) + ".fam").open() as stream:
+        raw = [line.split()[5] for line in stream]
+    values = [float(value) for value in raw if value.upper() not in {"NA", "NAN", ".", "-9"}]
+    if model == "logistic":
+        values = [value for value in values if value != 0]
+        if set(values) != {1, 2}:
+            raise ValueError("Binary phenotype requires both classes encoded 1 and 2")
+    elif any(not math.isfinite(value) for value in values) or len(set(values)) < 2:
+        raise ValueError("Quantitative phenotype must be finite and vary")
+    if len(values) <= pcs + 2:
+        raise ValueError("Too few complete phenotypes for intercept, SNP and PCs")
+
+
 def main(report):
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--plink", default="plink", help="PLINK 1.9 executable")
@@ -43,12 +57,42 @@ def main(report):
         s.add_argument("--out", required=True, type=Path, help="New output directory")
         s.add_argument("--model", choices=["linear", "logistic"], default="logistic")
         s.add_argument("--pcs", type=int, default=10)
+        s.add_argument("--chr-set", type=int, help="Diploid nonhuman autosome count")
+        s.add_argument("--species", choices=["human", "nonhuman"], default="human")
+        for flag in ("geno", "mind", "maf", "hwe", "threshold", "ld-r2"):
+            s.add_argument("--" + flag, type=float)
+        s.add_argument("--ld-window", type=int, default=50)
+        s.add_argument("--ld-step", type=int, default=5)
+        s.add_argument("--skip-related", action="store_true")
         if name == "run":
             s.add_argument("--bfile", required=True, help="BED/BIM/FAM prefix; phenotype in FAM column 6")
     a = p.parse_args([x for x in sys.argv[1:] if x != "--json"])
     if a.command == "check":
         report["counts"]["input"] = dict(zip(("samples","variants"), inspect(a.bfile)))
         return
+    nonhuman = a.species == "nonhuman"
+    if nonhuman and (a.chr_set is None or not 1 <= a.chr_set <= 95):
+        raise ValueError("Nonhuman run requires an explicit --chr-set (1–95)")
+    if a.chr_set is not None and not nonhuman:
+        raise ValueError("--chr-set requires --species nonhuman")
+    defaults = {} if nonhuman else {"geno": .02, "mind": .02, "maf": .05, "hwe": 1e-6}
+    filters = []
+    for flag, maximum in (("geno", 1), ("mind", 1), ("maf", .5), ("hwe", 1)):
+        value = getattr(a, flag)
+        value = defaults.get(flag) if value is None else value
+        if value is not None:
+            if not 0 <= value <= maximum:
+                raise ValueError(f"--{flag} must be in [0, {maximum}]")
+            if value:
+                filters.extend(["--" + flag, str(value)])
+    if a.threshold is not None and not 0 < a.threshold <= 1:
+        raise ValueError("--threshold must be in (0,1]")
+    threshold = a.threshold if a.threshold is not None else (None if nonhuman else 5e-8)
+    ld_r2 = .2 if a.ld_r2 is None else a.ld_r2
+    if not 0 < ld_r2 <= 1 or not 1 <= a.ld_step <= a.ld_window:
+        raise ValueError("Invalid LD pruning parameters")
+    report.update(species=a.species, threshold=threshold, model=a.model, qc_flags=filters)
+    chr_args = ["--chr-set", str(a.chr_set), "no-x", "no-y", "no-xy", "no-mt"] if nonhuman else []
     if a.pcs < 1:
         raise ValueError("--pcs must be positive")
     exe = a.plink if Path(a.plink).is_file() else shutil.which(a.plink)
@@ -61,8 +105,10 @@ def main(report):
     if a.command == "run":
         source = str(Path(a.bfile).resolve())
         counts = inspect(source)
+        validate_trait(source, a.model, a.pcs)
     a.out.mkdir(parents=True, exist_ok=False)
     (a.out/"version.txt").write_text(version)
+    report["plink_version"] = version.strip()
 
     def run(*args):
         stage = args[args.index("--out")+1]
@@ -70,7 +116,7 @@ def main(report):
         log = a.out/(stage+".log")
         report["artifacts"]["current_log"] = str(log.resolve())
         with (a.out/(stage+".console")).open("wb") as console:
-            proc = subprocess.run([exe, *args], cwd=a.out, stdout=console, stderr=subprocess.STDOUT)
+            proc = subprocess.run([exe, *chr_args, *args], cwd=a.out, stdout=console, stderr=subprocess.STDOUT)
         if proc.returncode:
             details = []
             for file in (a.out/(stage+".console"), log):
@@ -95,22 +141,23 @@ def main(report):
         counts = inspect(a.out/source)
     record("input", counts)
     run("--bfile", source, "--missing", "--out", "baseline")
-    run("--bfile", source, "--autosome", "--geno", "0.2", "--mind", "0.2",
+    loose_filters = [] if nonhuman else ["--geno", "0.2", "--mind", "0.2"]
+    run("--bfile", source, "--autosome", *loose_filters,
         "--make-bed", "--out", "loose")
     record("loose", inspect(a.out/"loose"))
-    run("--bfile", "loose", "--geno", "0.02", "--mind", "0.02", "--maf", "0.05",
-        "--hwe", "1e-6", "--make-bed", "--out", "qc")
+    run("--bfile", "loose", *filters, "--make-bed", "--out", "qc")
     record("strict", inspect(a.out/"qc"))
-    run("--bfile", "qc", "--indep-pairwise", "50", "5", "0.2", "--out", "ld")
-    run("--bfile","qc","--extract","ld.prune.in","--genome","--min","0.1875","--out","related")
+    run("--bfile", "qc", "--indep-pairwise", str(a.ld_window), str(a.ld_step), str(ld_r2), "--out", "ld")
     removed = set()
-    with (a.out/"related.genome").open() as pairs:
-        header = pairs.readline().split()
-        for line in pairs:
-            row = dict(zip(header,line.split()))
-            one, two = (row["FID1"],row["IID1"]), (row["FID2"],row["IID2"])
-            if float(row["PI_HAT"]) > 0.1875 and not removed.intersection((one,two)):
-                removed.add(two)
+    if not (a.skip_related or nonhuman):
+        run("--bfile","qc","--extract","ld.prune.in","--genome","--min","0.1875","--out","related")
+        with (a.out/"related.genome").open() as pairs:
+            header = pairs.readline().split()
+            for line in pairs:
+                row = dict(zip(header,line.split()))
+                one, two = (row["FID1"],row["IID1"]), (row["FID2"],row["IID2"])
+                if float(row["PI_HAT"]) > 0.1875 and not removed.intersection((one,two)):
+                    removed.add(two)
     remove_args = []
     if removed:
         (a.out/"removed.tsv").write_text("".join(f"{f}\t{i}\n" for f,i in sorted(removed)))
@@ -124,12 +171,15 @@ def main(report):
             raise ValueError("Unexpected number of PCs; inspect structure.log")
         n = 1 + sum(1 for _ in f)
     record("pca",(n,len((a.out/"ld.prune.in").read_text().splitlines())))
+    validate_trait(a.out / "unrelated", a.model, a.pcs)
     run("--bfile","unrelated","--covar","structure.eigenvec","--allow-no-sex",
         "--"+a.model,"hide-covar","--adjust","--out","association")
     logtext = (a.out/"association.log").read_text(errors="replace")
     match = re.search(r"lambda[^=\n]*=\s*([\d.eE+-]+)",logtext,re.I)
     if match:
-        report["lambda_gc"] = float(match.group(1).rstrip("."))
+        value = float(match.group(1).rstrip("."))
+        if math.isfinite(value):
+            report["lambda_gc"] = value
     result = a.out/("association.assoc."+a.model)
     import heapq
     with result.open() as f:
@@ -148,9 +198,9 @@ def main(report):
         hits = 0
         for line in f:
             row = line.split()
-            if row[test] == "ADD" and row[pi] != "NA" and float(row[pi]) < 5e-8:
+            if row[test] == "ADD" and row[pi] != "NA" and threshold is not None and float(row[pi]) < threshold:
                 hits += 1
-    report["genome_wide_sig_hits"] = hits
+    report["genome_wide_sig_hits"] = hits if threshold is not None else None
     for key,file in (("top20","top20.tsv"),("counts","counts.tsv"),("association",result.name)):
         report["artifacts"][key] = str((a.out/file).resolve())
 

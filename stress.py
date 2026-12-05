@@ -12,8 +12,8 @@ import numpy as np
 def fit(groups, dosage, trait):
     """Group-adjusted additive regression with an HC1 standard error."""
     carriers = int(np.count_nonzero(dosage > 0))
-    dosage = dosage.copy()
-    trait = trait.copy()
+    dosage = np.asarray(dosage, dtype=float).copy()
+    trait = np.asarray(trait, dtype=float).copy()
     levels = np.unique(groups)
     n = len(trait)
     alt = int(dosage.sum())
@@ -39,9 +39,10 @@ def fit(groups, dosage, trait):
                 p=math.erfc(abs(beta / se) / math.sqrt(2)))
 
 
-def audit(groups, outcome, dosage, draws, seed):
+def audit(groups, outcome, dosage, draws, seed, families=None):
     valid = np.isfinite(outcome) & np.isfinite(dosage)
     groups, outcome, dosage = groups[valid], outcome[valid], dosage[valid]
+    families = families[valid] if families is not None else None
     baseline = fit(groups, dosage, outcome)
     interaction = test_interaction(groups, dosage, outcome)
     comparisons = {}
@@ -60,7 +61,48 @@ def audit(groups, outcome, dosage, draws, seed):
             "random_estimable": len(betas),
             "random_runs": random_runs,
         }
+        if families is not None:
+            comparisons[group]["family_reference"] = family_reference(
+                groups, dosage, outcome, families, keep, draws, seed)
+
     return {"full": baseline, "groups": comparisons, "interaction": interaction}
+
+
+def family_reference(groups, dosage, outcome, families, keep, draws, seed):
+    """Equal-size whole-family deletion, restricted to balanced complete cases."""
+    levels, inverse, sizes = np.unique(families, return_inverse=True, return_counts=True)
+    if not len(levels) or len(set(sizes)) != 1:
+        return {"status": "unequal_family_sizes_after_missingness"}
+    selected = set(inverse[keep])
+    removed = len(levels) - len(selected)
+    if not removed or set(inverse[~keep]).intersection(selected):
+        return {"status": "omitted_group_is_not_a_union_of_families"}
+    rng = np.random.default_rng(seed)
+    results = []
+    for _ in range(draws):
+        retained = rng.choice(len(levels), len(selected), replace=False)
+        mask = np.isin(inverse, retained)
+        results.append(fit(groups[mask], dosage[mask], outcome[mask]))
+    betas = [row["beta"] for row in results if row["status"] == "ok"]
+    return {"status": "ok" if betas else "not_estimable", "random_runs": results,
+            "random_estimable": len(betas),
+            "random_effect_range": np.quantile(betas, [.025, .975]).tolist() if betas else None}
+
+
+def family_ids(path, sample_ids):
+    with path.open(newline="", encoding="utf-8-sig") as stream:
+        reader = csv.DictReader(stream)
+        if not {"sample_id", "family"}.issubset(reader.fieldnames or []):
+            raise ValueError("Family CSV needs sample_id and family")
+        mapping = {}
+        for row in reader:
+            key, family = row["sample_id"], row["family"]
+            if not key or not family or key in mapping:
+                raise ValueError("Missing family or duplicate sample ID")
+            mapping[key] = family
+    if mapping.keys() != set(sample_ids):
+        raise ValueError("Family CSV sample IDs must exactly match the candidate CSV")
+    return np.array([mapping[key] for key in sample_ids])
 
 
 def chi_square_sf(statistic, df):
@@ -107,7 +149,7 @@ def adjust_interactions(results):
         test["p_holm"] = last
 
 
-def read_input(path):
+def read_input(path, include_ids=False):
     with path.open(newline="", encoding="utf-8-sig") as stream:
         table = csv.DictReader(stream)
         required = {"sample_id", "group", "trait"}
@@ -134,7 +176,8 @@ def read_input(path):
     groups = np.array([row["group"] for row in rows], dtype=str)
     if len(set(groups)) < 2:
         raise ValueError("At least two groups are needed")
-    return groups, columns.pop("trait"), columns
+    result = (groups, columns.pop("trait"), columns)
+    return (*result, [row["sample_id"] for row in rows]) if include_ids else result
 
 
 def simulate(path):
@@ -145,7 +188,7 @@ def simulate(path):
     dosage[~active, 1] = 0
     trait = (0.42 * dosage[:, 0] + 0.65 * dosage[:, 1] +
              0.85 * active * dosage[:, 2] + rng.normal(size=len(groups)))
-    with path.open("w", newline="", encoding="utf-8") as stream:
+    with path.open("x", newline="", encoding="utf-8") as stream:
         writer = csv.writer(stream)
         writer.writerow(["sample_id", "group", "trait", "precision", "allele_loss", "effect_shift"])
         for index, (group, value, counts) in enumerate(zip(groups, trait, dosage), 1):
@@ -160,19 +203,24 @@ def main():
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--draws", type=int, default=100)
     parser.add_argument("--seed", type=int, default=2026)
+    parser.add_argument("--families", type=Path, help="Optional CSV with sample_id,family")
     args = parser.parse_args()
     if args.draws < 1 or args.seed < 0:
         parser.error("draws must be positive and seed must be nonnegative")
     try:
         if args.simulate:
             simulate(args.simulate)
-        groups, outcome, loci = read_input(args.input or args.simulate)
-        results = {name: audit(groups, outcome, dosage, args.draws, args.seed)
+        groups, outcome, loci, ids = read_input(args.input or args.simulate, include_ids=True)
+        families = family_ids(args.families, ids) if args.families else None
+        results = {name: audit(groups, outcome, dosage, args.draws, args.seed, families)
                    for name, dosage in loci.items()}
         adjust_interactions(results)
-        args.out.write_text(json.dumps({"draws": args.draws, "seed": args.seed,
-                                        "loci": results}, indent=2, allow_nan=False) + "\n",
-                            encoding="utf-8")
+        report = {"status": "success", "draws": args.draws, "seed": args.seed,
+                  "numpy": np.__version__, "data_kind": "simulated" if args.simulate else "unspecified",
+                  "loci": results}
+        with args.out.open("x", encoding="utf-8") as stream:
+            json.dump(report, stream, indent=2, allow_nan=False)
+            stream.write("\n")
     except (ValueError, OSError, csv.Error) as error:
         parser.exit(1, f"Error: {error}\n")
 

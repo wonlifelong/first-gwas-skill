@@ -17,6 +17,8 @@ S003	S003	-9
 
 ## 2. 转换 VCF，检查编号
 
+植物案例在执行前先确认二倍体与染色体编码。下面的命令使用 PLINK 的人类默认染色体设置，对其他物种应按物种配置并在后续沿用。
+
 ~~~bash
 plink --version
 python3 --version
@@ -24,7 +26,7 @@ plink --vcf cohort.vcf.gz --double-id --biallelic-only strict --snps-only just-a
 python3 audit.py inputs --bfile raw01 --pheno traits.tsv --trait height --model linear
 ~~~
 
-没有压缩的 VCF 可直接把文件名换成 cohort.vcf。--double-id 把 VCF 样本编号同时写入 FID 和 IID。打开 raw01.fam 看前两列。如果 matched 为 0 或 missing_in_pheno 比预期多，先核对大小写、前导零和样本命名。complete_samples 是当前表型可用人数。病例对照把命令改成相应列名和 --model logistic，并确认报告里的 cases 和 controls 都大于零。
+没有压缩的 VCF 可直接把文件名换成 cohort.vcf。--double-id 把 VCF 样本编号同时写入 FID 和 IID。打开 raw01.fam 看前两列。如果 matched 为 0 或 missing_in_pheno 比预期多，先核对大小写、前导零和样本命名。complete_samples 是当前表型可用人数。`ready_for_association: false` 表示表型匹配后不具备基本分析条件，先检查完整样本数及类别或性状变异。病例对照把命令改成相应列名和 --model logistic，并确认报告里的 cases 和 controls 都大于零。
 
 PLINK 默认按人类染色体规则识别编号。做植物 GWAS 时，先核对染色体命名和数目，按物种调整 --chr-set，必要时规范化非数字染色体名称。多倍体、家系或严重不平衡的设计需要另选合适的方法。
 
@@ -63,3 +65,5 @@ python3 audit.py logs height01.log > error01.json
 ~~~
 
 参考 [PLINK 1.9 文档](https://www.cog-genomics.org/plink/1.9/) · [Marees GWAS 教程](https://github.com/MareesAT/GWA_tutorial)
+
+已有结果后可直接按 [绘图指南](PLOTTING.md) 出图。

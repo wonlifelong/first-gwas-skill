@@ -1,8 +1,8 @@
-# 给新手的第一个 GWAS Skill
+# 新手 GWAS Skill
 
 手里已有 VCF 和 Excel 表型表时，先走 [自己的数据快速入门](QUICKSTART.md)。
 
-给 Linux 服务器上的 AI 智能体使用的中文 GWAS 教学与排错 Skill。仓库根目录包含 SKILL.md、gwas.py 和 diagnose.py。将这三个文件连同 README 放在你自己的 Git 仓库根目录即可分发。
+给 Linux 服务器上的 AI 智能体使用的中文 GWAS 教学与排错 Skill。请克隆完整仓库，脚本和参考文档使用相对位置。
 
 ## 从仓库安装
 
@@ -15,6 +15,7 @@ mkdir -p "$(dirname "$dest")"
 git clone "$repo" "$dest"
 python3 "$dest/gwas.py" --help
 python3 "$dest/diagnose.py" --help
+python3 "$dest/audit.py" --help
 ~~~
 
 重新开启智能体会话。也可以克隆到任意工作目录，直接告诉智能体：“读取这个目录的 SKILL.md，按里面的方法帮我排查。”这种用法只需要智能体能够读取该目录并执行本机命令。
@@ -52,7 +53,9 @@ PLINK 1.9 可从 [官方下载页](https://www.cog-genomics.org/plink/1.9/) 选�
 - PLINK 1.9 提供基因型转换、质控、PCA 和回归计算。本项目的 Python 脚本调用用户自行安装的 PLINK，并整理输入、日志和结果。 [PLINK 1.9 文档](https://www.cog-genomics.org/plink/1.9/)
 - firstsun-dev 的 Book Distiller 提供了把教程提炼成可复用 Skill 的方法。 [Book Distiller](https://github.com/firstsun-dev/skills/tree/main/custom/basic/book-distiller)
 
-已在 Windows 上用模拟 VCF 和 PLINK 1.9 跑通线性回归与逻辑回归。Linux 和 Slurm 尚未端到端实测。## 候选位点群体敏感性复查
+已在 WSL Linux 使用 PLINK 1.9 验证固定种子的线性及逻辑模拟流程，并用 GAPIT 玉米教学数据验证非人类路径。Slurm 调度未实测。
+
+## 候选位点群体敏感性复查
 
 在仓库根目录运行以下命令，需要 Python 3 和 NumPy。
 
@@ -67,3 +70,19 @@ PLINK 1.9 可从 [官方下载页](https://www.cog-genomics.org/plink/1.9/) 选�
 
 当前基线仅涵盖群体固定效应模型。输入 GWAS 如果另含协变量或亲缘矩阵，需要另行对齐模型。示例不作显著位点发现或独立复现声明。
 
+## 绘图、注释和报告
+
+安装 `requirements-plot.txt` 后，参照 [科研绘图和可选分析](PLOTTING.md)。`examples/` 含模拟数据和可运行命令。只做基础 GWAS 或日志审计时，无需安装绘图库。
+
+植物案例应先确认二倍体、染色体编号和亲缘结构。`gwas.py run --species nonhuman --chr-set 10` 可配置数字常染色体编码，按设计另设 `--geno`、`--mind`、`--maf`、`--hwe` 及 `--threshold`。该模式跳过人体教学亲缘剔除和人体显著性默认阈值，仍用普通回归。近亲、重复测量和群体不平衡需选择适合设计的模型。
+
+## 运行示例和测试
+
+~~~bash
+python -m pip install -r requirements-plot.txt
+python -m unittest discover -s tests -v
+mkdir -p runs
+bash examples/smoke.sh runs/smoke
+~~~
+
+PLINK 须在 PATH，脚本输出到新路径。图表和结果全部来自实际运行。玉米输入准备与执行、软件版本和限制见 [开发分支验收记录](VALIDATION.md)。数据授权范围见 [来源说明](SOURCES.md)。

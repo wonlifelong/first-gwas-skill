@@ -1,0 +1,6 @@
+namespace	gene	term
+GO	g1	Demo term 1
+GO	g2	Demo term 1
+GO	g3	Demo term 2
+KEGG	g1	Demo pathway 1
+KEGG	g5	Demo pathway 2

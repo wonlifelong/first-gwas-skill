@@ -24,7 +24,7 @@ def main():
         for n, line in enumerate(f, 1):
             item = (n, line.rstrip())
             tail.append(item)
-            if re.search(r"error|warning|fatal|killed|failed|exception", line, re.I):
+            if re.search(r"error|warning|fatal|killed|failed|exception|cancelled|time limit|out of memory|oom", line, re.I):
                 issues.append(item)
     print("匹配到的诊断行" if issues else "日志末尾（需结合退出状态判断）")
     for n, line in issues or tail:
