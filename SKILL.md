@@ -20,6 +20,8 @@ description: 用中文辅导初次使用 PLINK 的 GWAS，检查数据、执行�
 
 ## 命令行入口
 
+核心命令的实现在 `scripts/`，以下根目录命令仍可直接运行。示例数据在 `examples/`，验证和候选复查脚本在 `tests/`。
+
 在本文件所在目录执行。需要 Python 3.8+ 和官方 PLINK 1.9。Windows 可以把 plink.exe 放在本目录，用下列命令；Linux 可将 ./plink.exe 换成已安装的 plink。智能体遇到演练任务应实际执行 demo 并读取产物。
 
 ~~~bash
@@ -138,3 +140,5 @@ python3 gwas.py run --bfile cohort --model linear --out quantitative01 --json
 每阶段先说目的和输入，给出能在当前环境运行的命令与关键参数。执行后查看退出码、日志和实际产物，报告成功依据、常见故障和下一步。审查输入与结果分别使用 `audit.py inputs` 和 `audit.py results`，退出码 2 表示基本输入条件不足或结果中没有可解读的检验。文件准备见 [快速入门](QUICKSTART.md)，步骤和模型判断见 [全流程参考](WORKFLOW.md)。
 
 非人类的常染色体配置必须显式指定。回归含 PC 只表示用协变量调整结构，群体固定效应控制各组均值差异，若要显式建模亲缘协方差，应另选适用混合模型。候选复查用 stress.py，方法和图表见 [绘图指南](PLOTTING.md)。给报告标上数据来源、参数和软件版本，引用实际产物；缺少文件或未运行的步骤直接标注。
+
+外部表型采用 0/1 时，用 `audit.py inputs --model logistic --one`，PLINK 回归对应加 `--1`。关联结果审计的 `lambda_gc` 取有效 ADD 行对应的 1 自由度 χ² 的中位数除以 0.4549。中间秩涉及上游报告零值或没有有效检验时返回 null。lambda_gc_status 用 0.95 和 1.05 作描述性界线。输入审计的 warnings 会列出检测到 CRLF 或 CR 的文件。结合样本量、亲缘、多基因效应和群体结构解释该指标。

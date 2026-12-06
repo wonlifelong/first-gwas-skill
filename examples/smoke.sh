@@ -8,7 +8,7 @@ python gwas.py --plink "${PLINK_BIN:-plink}" demo --model logistic --out "$root/
 python plot.py manhattan "$root/linear/association.assoc.linear" --bonferroni .05 --fdr .05 --top 2 --out "$root/manhattan"
 python plot.py qq "$root/linear/association.assoc.linear" --band --lambda-gc --out "$root/qq"
 python plot.py pca "$root/linear/structure.eigenvec" --eigenval "$root/linear/structure.eigenval" --out "$root/pca"
-python stress.py --input demo.csv --out "$root/stress.json"
+python stress.py --input examples/demo.csv --out "$root/stress.json"
 python plot.py forest "$root/stress.json" --locus allele_loss --out "$root/forest"
 python plot.py sensitivity "$root/stress.json" --locus effect_shift --group B --out "$root/sensitivity"
 python plot.py qc "$root/linear/counts.tsv" --metric variants --out "$root/qc"

@@ -34,17 +34,17 @@
 
 ~~~bash
 python -m pip install -r requirements.txt
-python stress.py --input maize.csv --draws 100 --out maize-results.json
-python validate.py --input maize.csv --repeats 100 --draws 100 --out calibration.csv
+python stress.py --input examples/maize.csv --draws 100 --out maize-results.json
+python validate.py --input examples/maize.csv --repeats 100 --draws 100 --out calibration.csv
 ~~~
 
 validate.py 用完整设计矩阵复核 β 和 HC1 标准误，并在模拟案例中比较整家系删样与逐材料删样的超界频率。对自有数据使用整家系删样时，需提供家系表，并符合绘图指南列出的条件。
 
 ### 复现玉米候选位点案例
 
-仓库里的 `maize.csv` 候选位点示例使用 GAPIT 的 mdp_traits.txt 与 mdp_genotype_test.hmp.txt（https://zzlab.net/GAPIT/data/）。选择有穗位高记录的材料，按文件顺序取 1 号染色体上前三个通过缺失率与变异度筛选的双等位标记，用其他染色体的标记计算 PC1 并按三分位数分组。这是人为定义的遗传梯度分组。第二个列出等位基因为计数等位基因。重建输入可运行：
+仓库里的 `examples/maize.csv` 候选位点示例使用 GAPIT 的 mdp_traits.txt 与 mdp_genotype_test.hmp.txt（https://zzlab.net/GAPIT/data/）。选择有穗位高记录的材料，按文件顺序取 1 号染色体上前三个通过缺失率与变异度筛选的双等位标记，用其他染色体的标记计算 PC1 并按三分位数分组。这是人为定义的遗传梯度分组。第二个列出等位基因为计数等位基因。重建输入可运行：
 
-    python maize_example.py mdp_traits.txt mdp_genotype_test.hmp.txt maize-rebuilt.csv
+    python examples/maize_example.py mdp_traits.txt mdp_genotype_test.hmp.txt maize-rebuilt.csv
 
 这一小节复现的是三个候选标记的复查。首页曼哈顿图来自单独运行的全基因组教学流程，原始数据转换和命令见 [玉米全流程验收记录](VALIDATION.md)。候选基线使用群体固定效应。来源 GWAS 含有额外协变量或亲缘矩阵时，比较效应前需要对齐模型。
 
@@ -115,6 +115,12 @@ bash examples/smoke.sh runs/smoke
 ## 绘图、注释和报告
 
 科研图支持 PDF、SVG、PNG 和 TIFF，位图默认 600 DPI。可选模块还能用自有注释做候选基因映射和 GO/KEGG 富集，或用独立的差异表达结果画火山图、MA 图和热图。[格式与参数](PLOTTING.md)
+
+## 目录与测试
+
+- `scripts/` 存放 GWAS、日志诊断和审计实现。可运行 `python scripts/audit.py --help`，根目录的 `python audit.py --help` 也可继续使用。
+- `examples/` 存放教学数据、转换脚本和示例产物。
+- `tests/` 存放单元测试与 `stress.py`、`validate.py`。从仓库根目录运行 `python -S -m unittest discover -s tests -p test_core_audit.py -v` 可单独验证标准库核心。
 
 ## 适用范围
 

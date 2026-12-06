@@ -9,10 +9,10 @@
 | 固定种子模拟线性回归 | Windows PLINK 1.9，WSL PLINK v1.90b7.2 | 两个平台均完成回归。原始与质控后均为 240 个样本、1,200 个位点。 |
 | 固定种子模拟逻辑回归 | Windows PLINK 1.9，WSL PLINK v1.90b7.2 | 两个平台均完成回归。原始与质控后均为 240 个样本、1,200 个位点。 |
 | GAPIT 玉米穗位高 | WSL，PLINK v1.90b7.2 | 原始数据导入 279 个材料、3,093 个位点，质控后 257 个材料和 2,425 个位点，PCA 剪枝面板 1,692 个位点。模型使用 3 个 PC，不输出人体默认阈值下的位点数。 |
-| 公开玉米候选位点复查 | Windows，NumPy | 对仓库既有 `maize.csv` 中三个标记运行 HC1 与删样，并用完整设计矩阵验证 β 和 SE。 |
+| 公开玉米候选位点复查 | Windows，NumPy | 对仓库既有 `examples/maize.csv` 中三个标记运行 HC1 与删样，并用完整设计矩阵验证 β 和 SE。 |
 | 图件与统计量 | Windows、WSL，无界面 Agg | 检查 Manhattan 染色体偏移和 Bonferroni 线、QQ 分位和 λGC、PCA 分母及 ID 匹配、森林图不可估计行、整家系删样保留人数及 LD 指标。PDF 示例进行了渲染检查，自动测试解码 SVG、PNG 和 TIFF。 |
 
-自动测试命令为 `python -m unittest discover -s tests -v`。模拟及可选模块端到端命令见 `examples/smoke.sh`。本次运行绘图库为 Matplotlib 3.11.2、SciPy 1.18.1、NumPy 2.5.5。Windows 使用 Python 3.14，WSL 使用 Python 3.12。GitHub Actions 配置使用 Ubuntu 和 Python 3.11。本地 WSL 验证与 GitHub Actions 的执行记录分开核对。
+自动测试命令为 `python -m unittest discover -s tests -v`。模拟及可选模块端到端命令见 `examples/smoke.sh`。本次运行绘图库为 Matplotlib 3.11.2、SciPy 1.18.1、NumPy 2.5.5。Windows 使用 Python 3.14，WSL 使用 Python 3.12。GitHub Actions 配置使用 Ubuntu 和 Python 3.10/3.12。本地 WSL 验证与 GitHub Actions 的执行记录分开核对。
 
 ## 重现公开玉米路径
 
