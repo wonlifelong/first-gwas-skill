@@ -142,3 +142,5 @@ python3 gwas.py run --bfile cohort --model linear --out quantitative01 --json
 非人类的常染色体配置必须显式指定。回归含 PC 只表示用协变量调整结构，群体固定效应控制各组均值差异，若要显式建模亲缘协方差，应另选适用混合模型。候选复查用 stress.py，方法和图表见 [绘图指南](PLOTTING.md)。给报告标上数据来源、参数和软件版本，引用实际产物；缺少文件或未运行的步骤直接标注。
 
 外部表型采用 0/1 时，用 `audit.py inputs --model logistic --one`，PLINK 回归对应加 `--1`。关联结果审计的 `lambda_gc` 取有效 ADD 行对应的 1 自由度 χ² 的中位数除以 0.4549。中间秩涉及上游报告零值或没有有效检验时返回 null。lambda_gc_status 用 0.95 和 1.05 作描述性界线。输入审计的 warnings 会列出检测到 CRLF 或 CR 的文件。结合样本量、亲缘、多基因效应和群体结构解释该指标。
+
+审计关联结果时查看 `threshold_source`。植物或其他非人类项目应显式传入项目的 `--threshold`。输入预检还会列出与截距或前面协变量线性相关的列。

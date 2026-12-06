@@ -5,7 +5,8 @@ import sys
 import tempfile
 import unittest
 
-from audit import inputs, results
+from audit import dependent_covariates, inputs, logs, results
+from gwas import inspect
 from diagnose import diagnostic_hints
 
 
@@ -49,8 +50,47 @@ class CoreAuditTests(unittest.TestCase):
                                 "".join(f"ADD {token}\n" for token in tokens), encoding="utf-8")
                 report = results(argparse.Namespace(file=path, threshold=.05))
                 self.assertEqual(report["lambda_gc_status"], status)
+                self.assertEqual(report["threshold_source"], "user")
                 if len(tokens) == 2 and tokens[0] == "0.5":
                     self.assertAlmostEqual(report["lambda_gc"], (.4549364231 + 3.8414588207) / (.4549 * 2))
+
+    def test_rank_deficiency_blocks_readiness(self):
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory) / "cohort"
+            base.with_suffix(".bed").write_bytes(bytes([108,27,1,0,0]))
+            base.with_suffix(".bim").write_text("1 rs 0 1 A G\n")
+            base.with_suffix(".fam").write_text("".join(f"0 {i} 0 0 0 -9\n" for i in range(8)))
+            pheno, covars = base.with_suffix(".pheno"), base.with_suffix(".covar")
+            pheno.write_text("FID IID trait\n"+"".join(f"0 {i} {1+i%2}\n" for i in range(8)))
+            covars.write_text("FID IID PC1 PC2\n"+"".join(f"0 {i} {i} {i}\n" for i in range(8)))
+            args = argparse.Namespace(bfile=str(base), pheno=pheno, covar=covars,
+                                      covar_cols=["PC1","PC2"], trait="trait", model="logistic")
+            report = inputs(args)
+            self.assertFalse(report["ready_for_association"])
+            self.assertEqual(report["dependent_covariates"], ["PC2"])
+            table = {i: [i, i*i, i+i*i+7, 3] for i in range(8)}
+            self.assertEqual(dependent_covariates(table, list(table), ["X","Y","sum","constant"]),
+                             ["sum","constant"])
+
+    def test_logs_keep_error_after_warning_limit(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "run.log"
+            path.write_text("Warning: repeated notice\n"*31 +
+                            "Error: cannot open genotype file\n" + "postscript\n"*8)
+            report = logs(argparse.Namespace(files=[path]))["files"][0]
+            self.assertEqual(report["omitted"], {"warning": 1, "error": 0})
+            self.assertTrue(any(row["level"] == "error" and row["line"] == 32 and row["checks"]
+                                for row in report["evidence"]))
+
+    def test_inspect_rejects_bad_bim(self):
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory) / "cohort"
+            base.with_suffix(".bed").write_bytes(bytes([108,27,1,0]))
+            base.with_suffix(".fam").write_text("0 1 0 0 0 -9\n")
+            for content in ("malformed\n", "1 rs 0 invalid A G\n"):
+                base.with_suffix(".bim").write_text(content)
+                with self.assertRaisesRegex(ValueError, "BIM .*line 1"):
+                    inspect(base)
 
     def test_demo_checks_size_before_starting_plink(self):
         driver = Path(__file__).resolve().parents[1] / "gwas.py"

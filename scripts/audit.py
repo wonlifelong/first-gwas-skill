@@ -48,6 +48,32 @@ def sample_table(path, fields, warnings=None):
     return rows
 
 
+def dependent_covariates(covars, keys, columns):
+    """Find columns dependent on the intercept or earlier covariates."""
+    basis, dependent = [], []
+    for index, name in enumerate(columns):
+        vector = [float(covars[key][index]) for key in keys]
+        scale = max(map(abs, vector))
+        if scale:
+            vector = [value / scale for value in vector]
+        mean = math.fsum(vector) / len(vector)
+        vector = [value - mean for value in vector]
+        length = math.sqrt(math.fsum(value * value for value in vector))
+        if not length:
+            dependent.append(name)
+            continue
+        residual = [value / length for value in vector]
+        for axis in basis:
+            projection = math.fsum(a * b for a, b in zip(residual, axis))
+            residual = [a - projection * b for a, b in zip(residual, axis)]
+        length = math.sqrt(math.fsum(value * value for value in residual))
+        if length <= 1e-10:
+            dependent.append(name)
+        else:
+            basis.append([value / length for value in residual])
+    return dependent
+
+
 def inputs(args):
     samples, variants = inspect(args.bfile)
     warnings = []
@@ -73,11 +99,15 @@ def inputs(args):
     report = dict(samples=samples, variants=variants, matched=len(matched),
                   missing_in_pheno=len(ids-matched), extra_in_pheno=len(phenotypes.keys()-ids),
                   missing_trait=len(matched-eligible), warnings=warnings)
+    dependent = []
     if args.covar:
         covars = sample_table(args.covar, args.covar_cols, warnings)
         eligible = {key for key in eligible.intersection(covars)
                     if all(value.upper() not in {"NA", "NAN", ".", "-9"} and
                            math.isfinite(float(value)) for value in covars[key])}
+        if eligible:
+            dependent = dependent_covariates(covars, sorted(eligible), args.covar_cols)
+    report["dependent_covariates"] = dependent
     report["complete_samples"] = len(eligible)
     values = Counter(float(phenotypes[key][0]) for key in eligible)
     if args.model == "logistic":
@@ -93,6 +123,8 @@ def inputs(args):
         reasons.append("Quantitative phenotype does not vary")
     if eligible and len(eligible) <= len(args.covar_cols or []) + 2:
         reasons.append("Too few samples for intercept, SNP and selected covariates")
+    if dependent:
+        reasons.append("Dependent or constant covariates: " + ", ".join(dependent))
     return dict(report, ready_for_association=not reasons, readiness_reasons=reasons)
 
 
@@ -100,18 +132,25 @@ def logs(args):
     files = []
     for path in args.files:
         tail = deque(maxlen=8)
-        issues = []
+        issues = {"error": [], "warning": []}
+        omitted = {"error": 0, "warning": 0}
         commands = []
         with path.open(encoding="utf-8-sig", errors="replace") as stream:
             for number, line in enumerate(stream, 1):
                 item = dict(line=number, text=line.rstrip())
                 tail.append(item)
-                if ISSUE.search(line) and len(issues) < 30:
-                    issues.append(dict(item, checks=diagnostic_hints(line)))
+                if ISSUE.search(line):
+                    level = "warning" if re.search(r"\bwarning\s*:", line, re.I) else "error"
+                    if len(issues[level]) < 30:
+                        issues[level].append(dict(item, level=level, checks=diagnostic_hints(line)))
+                    else:
+                        omitted[level] += 1
                 if re.match(r"\s*(?:\+\s*)?(?:\S*/)?plink(?:2)?(?:\.exe)?\s", line, re.I):
                     if len(commands) < 20:
                         commands.append(item)
-        files.append(dict(path=str(path.resolve()), evidence=issues, command_lines=commands, tail=list(tail)))
+        evidence = sorted(issues["error"] + issues["warning"], key=lambda item: item["line"])
+        files.append(dict(path=str(path.resolve()), evidence=evidence, omitted=omitted,
+                          command_lines=commands, tail=list(tail)))
     return dict(files=files)
 
 
@@ -146,7 +185,8 @@ def results(args):
     best_p = None
     probabilities = []
     zero_p = 0
-    threshold = threshold_p(args.threshold)
+    threshold = threshold_p(args.threshold if args.threshold is not None else "5e-8")
+    threshold_source = "user" if args.threshold is not None else "human_teaching_default"
     adjustable = [] if getattr(args, "adjust_out", None) else None
     with args.file.open(encoding="utf-8-sig") as stream:
         header = stream.readline().split()
@@ -196,7 +236,7 @@ def results(args):
     if lambda_gc is not None:
         status = "inflated" if lambda_gc > 1.05 else "deflated" if lambda_gc < .95 else "normal"
     return dict(add_tests=total, valid_tests=valid, missing_tests=total-valid,
-                threshold=json_p(threshold), significant_rows=hits, top_hit=best, reported_zero_p=zero_p,
+                threshold=json_p(threshold), threshold_source=threshold_source, significant_rows=hits, top_hit=best, reported_zero_p=zero_p,
                 has_valid_tests=valid > 0,
                 lambda_gc=lambda_gc, lambda_gc_status=status)
 
@@ -217,7 +257,7 @@ def main():
     log_parser.set_defaults(handler=logs)
     result_parser = commands.add_parser("results")
     result_parser.add_argument("file", type=Path)
-    result_parser.add_argument("--threshold", default="5e-8")
+    result_parser.add_argument("--threshold", help="Project-specific P cutoff (default: 5e-8, human teaching)")
     result_parser.add_argument("--adjust-out", type=Path, help="New TSV for Bonferroni and BH results")
     result_parser.set_defaults(handler=results)
     args = parser.parse_args()

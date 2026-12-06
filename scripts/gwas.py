@@ -27,7 +27,16 @@ def inspect(prefix):
                 raise ValueError("Invalid FAM row or duplicate FID/IID")
             ids.add(tuple(row[:2]))
     with open(str(prefix) + ".bim") as f:
-        variants = sum(1 for _ in f)
+        variants = 0
+        for number, line in enumerate(f, 1):
+            row = line.split()
+            if len(row) != 6:
+                raise ValueError(f"Invalid BIM row at line {number}: expected six columns")
+            try:
+                int(row[3])
+            except ValueError as error:
+                raise ValueError(f"Invalid BIM position at line {number}: {row[3]}") from error
+            variants += 1
     bed = Path(str(prefix) + ".bed")
     with bed.open("rb") as f:
         if f.read(3) != bytes([108, 27, 1]):
