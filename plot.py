@@ -1,8 +1,11 @@
 """Plot PLINK 1.9 results and candidate SNP data. Requires NumPy and Matplotlib."""
 import argparse
-import csv
+import hashlib
 import json
 import math
+import platform
+import sys
+from datetime import datetime, timezone
 from pathlib import Path
 
 import matplotlib
@@ -17,6 +20,7 @@ from stress import read_input
 def association(path):
     rows = []
     skipped = 0
+    seen = {}
     with path.open(encoding="utf-8-sig") as stream:
         header = association_header(stream)
         if not {"CHR", "BP", "SNP"}.issubset(header):
@@ -30,6 +34,11 @@ def association(path):
             row = dict(zip(header, fields))
             if row["TEST"] != "ADD":
                 continue
+            key = (row["CHR"], int(row["BP"]), row["SNP"], row["TEST"])
+            if key in seen:
+                raise ValueError(f"Duplicate association record at line {number}; "
+                                 f"first occurrence at line {seen[key]}")
+            seen[key] = number
             if row["P"].upper() in {"NA", "NAN", "."}:
                 skipped += 1
                 continue
@@ -41,6 +50,15 @@ def association(path):
     if not rows:
         raise ValueError("No valid additive tests to plot")
     return rows, skipped
+
+
+def qq_messages(count):
+    messages = ["QQ calibration requires all tested markers from one analysis. "
+                "Input completeness cannot be verified from this table."]
+    if count < 100:
+        messages.append(f"Only {count} valid tests; tail assessment has limited resolution. "
+                        "The 100-test warning is a display heuristic.")
+    return messages
 
 
 def association_plot(args):
@@ -73,9 +91,46 @@ def association_plot(args):
                    label=f"P = {args.threshold:g}")
         ax.legend()
     ax.set_title(args.title or args.kind.upper())
-    fig.supxlabel(f"{len(rows):,} valid ADD tests; {skipped:,} missing P values; "
-                  f"{zero_count} zero P values capped at the floating-point limit", fontsize=9)
+    caption = (f"{len(rows):,} valid ADD tests; {skipped:,} missing P values; "
+               f"{zero_count} zero P values capped at the floating-point limit")
+    if args.kind == "qq":
+        caption += "\nUse all tested markers from one analysis; input completeness is unverified."
+        for message in qq_messages(len(rows)):
+            print("Warning: " + message, file=sys.stderr)
+    fig.supxlabel(caption, fontsize=9)
     return fig
+
+
+def file_digest(path):
+    digest = hashlib.sha256()
+    with path.open("rb") as stream:
+        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def provenance(args):
+    sources = {"input": {"name": args.input.name, "sha256": file_digest(args.input)}}
+    if getattr(args, "groups", None):
+        sources["groups"] = {"name": args.groups.name, "sha256": file_digest(args.groups)}
+    parameters = {key: value for key, value in vars(args).items()
+                  if key not in {"input", "out", "groups"}}
+    command = ["python", "plot.py", args.kind, "--input", args.input.name,
+               "--out", args.out.name]
+    if getattr(args, "groups", None):
+        command.extend(["--groups", args.groups.name])
+    for key, value in parameters.items():
+        if key != "kind" and value is not None:
+            command.extend(["--" + key.replace("_", "-"), str(value)])
+    return {
+        "created_utc": datetime.now(timezone.utc).isoformat(),
+        "sources": sources, "parameters": parameters,
+        "command_argv_using_basenames": command,
+        "versions": {"python": platform.python_version(), "numpy": np.__version__,
+                     "matplotlib": matplotlib.__version__},
+        "plot_script_sha256": file_digest(Path(__file__)),
+        "model_description_source": "user supplied; upstream model not independently verified",
+    }
 
 
 def pca_plot(args):
@@ -188,6 +243,8 @@ def main():
         command.add_argument("--input", type=Path, required=True)
         command.add_argument("--out", type=Path, required=True, help="New PNG, PDF or SVG file")
         command.add_argument("--title")
+        command.add_argument("--model-description", default="unspecified",
+                             help="Optional description of the upstream analysis for provenance")
         if kind == "manhattan":
             command.add_argument("--threshold", type=float, required=True)
         if kind == "pca":
@@ -203,17 +260,43 @@ def main():
             raise ValueError("Output extension must be PNG, PDF or SVG")
         if args.out.exists():
             raise ValueError("Output already exists; choose a new filename")
+        sidecar = Path(str(args.out) + ".json")
+        if sidecar.exists():
+            raise ValueError("Provenance file already exists; choose a new filename")
         if args.kind == "manhattan" and not 0 < args.threshold <= 1:
             raise ValueError("Threshold must be in (0, 1]")
         if args.kind == "pca" and (min(args.x_pc, args.y_pc) < 1 or args.x_pc == args.y_pc):
             raise ValueError("Choose two distinct positive PC numbers")
         handlers = {"manhattan": association_plot, "qq": association_plot,
                     "pca": pca_plot, "genotype": genotype_plot, "sensitivity": sensitivity_plot}
+        metadata = provenance(args)
         fig = handlers[args.kind](args)
+        if provenance(args)["sources"] != metadata["sources"]:
+            raise ValueError("Input changed while plotting; rerun with stable input files")
+        if args.kind in {"manhattan", "qq"}:
+            rows, skipped = association(args.input)
+            metadata["association_counts"] = {
+                "valid_additive_tests": len(rows), "missing_p": skipped,
+                "zero_p": sum(row[2] == 0 for row in rows)}
+        if args.kind == "qq":
+            metadata["warnings"] = qq_messages(len(rows))
         args.out.parent.mkdir(parents=True, exist_ok=True)
-        with args.out.open("xb") as stream:
-            fig.savefig(stream, format=args.out.suffix[1:].lower(), dpi=180)
-        plt.close(fig)
+        created = []
+        try:
+            with sidecar.open("x", encoding="utf-8") as record:
+                created.append(sidecar)
+                with args.out.open("xb") as stream:
+                    created.append(args.out)
+                    fig.savefig(stream, format=args.out.suffix[1:].lower(), dpi=180)
+                metadata["output"] = {"name": args.out.name, "sha256": file_digest(args.out)}
+                json.dump(metadata, record, indent=2, allow_nan=False)
+                record.write("\n")
+        except Exception:
+            for path in created:
+                path.unlink()
+            raise
+        finally:
+            plt.close(fig)
     except (ValueError, OSError, KeyError, TypeError) as error:
         parser.exit(1, f"Error: {error}\n")
 

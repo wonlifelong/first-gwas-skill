@@ -38,6 +38,14 @@ Install NumPy and Matplotlib with `python -m pip install numpy matplotlib`.
 The plotting commands run locally and accept PNG, PDF, or SVG output filenames.
 Choose a fresh output filename for each plot. Parent directories are created automatically.
 
+Each plot also writes `<output>.json` with input and output SHA-256 hashes,
+plot parameters, Python/NumPy/Matplotlib versions, the plotting script hash, and
+a command argument list using file basenames. Add `--model-description` to record
+the upstream model. This text is user supplied; the plotter cannot reconstruct
+or verify the original model from an association table. Both filenames must be
+unused. Keep the record alongside the figure and original inputs. Review filenames
+and free-text labels before sharing the record.
+
 | Command | Input | Display |
 | --- | --- | --- |
 | `manhattan` | PLINK 1.9 additive association results | Genomic position against -log10(P), with an explicit threshold |
@@ -60,6 +68,14 @@ threshold used in your actual analysis. Both association plots use valid `ADD`
 rows and report missing P counts. Zero P values are plotted at the smallest
 positive floating-point value and counted in the caption. This display cap
 does not recover the original P value.
+
+Duplicate additive records with the same chromosome, position, SNP ID, and test
+are rejected, including duplicates with missing P values. Run each trait/model
+separately. QQ plots should use all tested markers from that analysis. The plot
+and provenance record state that completeness is unverified; the command also
+warns when fewer than 100 valid tests provide little tail resolution. This
+100-test cutoff is a display heuristic. A QQ plot cannot establish that a
+candidate association is true.
 
 PCA supports `--x-pc 1 --y-pc 2` and an optional `--groups groups.tsv` table
 with `FID IID group` columns. Matching uses both IDs and requires a group for
@@ -89,6 +105,15 @@ The input CSV contains `sample_id`, `group`, a quantitative `trait`, and one 0/1
 The model fits group fixed effects and an additive dosage slope. For each full, group-specific, or deleted-sample fit, the report includes genotype counts and within-group dosage support. HC1 standard errors, approximate confidence intervals, and P values are reported only when at least five lines carry each allele in groups with variable dosage and no single line accounts for more than 20% of the within-group dosage sum of squares. These are heuristic screens. A slope may still be reported descriptively when inference is suppressed. The Wald interaction test requires inferential estimates in all groups. HC1 and Wald calculations assume independent lines; for family or kinship correlation, use a model appropriate to that design.
 
 ### Real-data example with maize ear height
+
+False positives remain possible after these screens. Group fixed effects and HC1
+standard errors do not model kinship, within-family dependence, or omitted
+covariates. Use a model suited to the sampling design for formal association
+inference. In sensitivity reports, effect `p` values are unadjusted; interaction
+`p_holm` values adjust the estimable interaction tests across markers in the
+current input. Selecting candidates with the same data adds selection effects
+that this adjustment does not address. Record how candidates were chosen and
+compare the original association model with the sensitivity model.
 
 ![Maize ear-height estimates after omitting each PC1 tertile](docs/figures/maize-sensitivity.png)
 
