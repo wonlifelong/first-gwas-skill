@@ -50,7 +50,7 @@ The model fits group fixed effects and an additive dosage slope. For each full, 
 
 ![Maize ear-height estimates after omitting each PC1 tertile](docs/figures/maize-sensitivity.png)
 
-The figure was generated from a fresh run of the checked-in `maize.csv`. It uses [GAPIT's public teaching data](https://zzlab.net/GAPIT/data/) and the first three chromosome 1 markers meeting the example's call-rate and variability filters. PC1 was computed from markers on other chromosomes and divided into tertiles. The three panels show 273, 268, and 274 complete lines, respectively. To rebuild the input, run `python maize_example.py mdp_traits.txt mdp_genotype_test.hmp.txt maize-rebuilt.csv`.
+The figure was generated from a fresh run of the checked-in `maize.csv`. It uses [GAPIT's public teaching data](https://github.com/jiabowang/GAPIT#example) and the first three chromosome 1 markers meeting the example's call-rate and variability filters. PC1 was computed from markers on other chromosomes and divided into tertiles. The three panels show 273, 268, and 274 complete lines, respectively. To rebuild the input, run `python maize_example.py mdp_traits.txt mdp_genotype_test.hmp.txt maize-rebuilt.csv`.
 
 Each dot is the slope after leaving out one tertile. Each bar spans the empirical 2.5th to 97.5th percentiles of supported fits after randomly removing the same number of lines. The report also gives the fraction of draws that supported inference. The bars describe sensitivity to random deletion. They provide neither confidence intervals nor independent replication. The markers were selected for demonstration, and the PC1 tertiles are groups within the same cohort.
 
@@ -66,6 +66,14 @@ Rebuild both figures from the outputs above with Python and base R.
 python examples/maize_plot_data.py maize-results.json > maize-effects.csv
 Rscript examples/plot_examples.R maize-effects.csv calibration-new.csv docs/figures
 ```
+
+## Data privacy and responsible research use
+
+The command-line scripts read and write files on the machine that runs them. Git pushes, GitHub issue attachments, cloud notebooks, and uploads to AI services are separate sharing actions. Keep non-public genotypes, phenotypes, sample IDs, and linkage keys in an approved workspace. Before sharing logs or JSON, review them for sample or variant identifiers, small group counts, association results, command lines, and local paths. Share only the information needed to reproduce the problem, preferably with a synthetic example.
+
+The bundled `maize.csv` is derived from named maize lines in the public GAPIT teaching data. The other bundled example tables are simulated. Public access to an upstream dataset does not settle its reuse or redistribution terms. Check those terms and cite the data source when reusing the example. For your own study, follow the applicable consent, access, and ethics requirements.
+
+Report sample and variant exclusions, covariates, the model, and the multiple-testing procedure. Cite this repository at the version or commit used and cite the analysis tools and datasets as appropriate. Keep original outputs and a record of analysis choices. Present simulations as simulations, report exploratory analyses as such, and use an independent cohort for claims of independent replication. Authors are responsible for verifying reported results and following their institution's and journal's disclosure requirements, including any requirements for AI assistance.
 
 ## References and acknowledgments
 
