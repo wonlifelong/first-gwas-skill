@@ -13,39 +13,22 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import numpy as np
 
-from gwas import association_header
+from gwas import additive_records, association_header
 from stress import read_input
 
 
 def association(path):
     rows = []
     skipped = 0
-    seen = {}
     with path.open(encoding="utf-8-sig") as stream:
         header = association_header(stream)
         if not {"CHR", "BP", "SNP"}.issubset(header):
             raise ValueError("Association table needs CHR, BP, SNP, TEST and P")
-        for number, line in enumerate(stream, 2):
-            fields = line.split()
-            if not fields:
-                continue
-            if len(fields) != len(header):
-                raise ValueError(f"Invalid association row at line {number}")
-            row = dict(zip(header, fields))
-            if row["TEST"] != "ADD":
-                continue
-            key = (row["CHR"], int(row["BP"]), row["SNP"], row["TEST"])
-            if key in seen:
-                raise ValueError(f"Duplicate association record at line {number}; "
-                                 f"first occurrence at line {seen[key]}")
-            seen[key] = number
-            if row["P"].upper() in {"NA", "NAN", "."}:
+        for row, p in additive_records(stream, header):
+            if p is None:
                 skipped += 1
                 continue
-            p = float(row["P"])
             bp = int(row["BP"])
-            if not 0 <= p <= 1 or bp < 0:
-                raise ValueError(f"Invalid P or BP at line {number}")
             rows.append((row["CHR"], bp, p))
     if not rows:
         raise ValueError("No valid additive tests to plot")
@@ -129,6 +112,10 @@ def provenance(args):
         "versions": {"python": platform.python_version(), "numpy": np.__version__,
                      "matplotlib": matplotlib.__version__},
         "plot_script_sha256": file_digest(Path(__file__)),
+        "helper_script_sha256": {
+            name: file_digest(Path(__file__).with_name(name))
+            for name in ("gwas.py", "audit.py", "stress.py")
+        },
         "model_description_source": "user supplied; upstream model not independently verified",
     }
 
@@ -142,15 +129,24 @@ def pca_plot(args):
         raise ValueError("Empty eigenvector file")
     header = lines[0][0].lstrip("#") == "FID"
     width = len(lines[0])
+    x_index, y_index = args.x_pc + 1, args.y_pc + 1
+    if header:
+        names = [name.lstrip("#") for name in lines[0]]
+        if len(set(names)) != width or names[:2] != ["FID", "IID"]:
+            raise ValueError("Invalid or duplicate eigenvector column names")
+        wanted = [f"PC{args.x_pc}", f"PC{args.y_pc}"]
+        if any(name not in names for name in wanted):
+            raise ValueError("Requested PC column is missing")
+        x_index, y_index = [names.index(name) for name in wanted]
     for row in lines[int(header):]:
-        if len(row) != width or width < max(args.x_pc, args.y_pc) + 2:
+        if len(row) != width or max(x_index, y_index) >= width:
             raise ValueError("Inconsistent eigenvector columns or unavailable PC")
         key = tuple(row[:2])
         if key in seen:
             raise ValueError(f"Duplicate FID/IID: {key}")
         seen.add(key)
         samples.append(key)
-        coordinates.append([float(row[args.x_pc + 1]), float(row[args.y_pc + 1])])
+        coordinates.append([float(row[x_index]), float(row[y_index])])
     xy = np.array(coordinates)
     if not len(xy) or not np.isfinite(xy).all():
         raise ValueError("No finite PCA coordinates")

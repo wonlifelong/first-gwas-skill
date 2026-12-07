@@ -9,7 +9,8 @@ import unittest
 import numpy as np
 
 from gwas import DEFAULT_THRESHOLD, summarize_association
-from stress import audit, fit
+from stress import audit, fit, read_input
+from maize_example import prepare
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -99,6 +100,21 @@ class StressTests(unittest.TestCase):
         self.assertEqual(result["status"], "high_partial_leverage")
         self.assertIsNone(result["se"])
 
+    def test_integer_arrays_match_float_fits(self):
+        groups = np.repeat("A", 60)
+        dosage = np.tile([0, 1, 2], 20)
+        trait = np.arange(60)
+        original = dosage.copy()
+        integer = fit(groups, dosage, trait)
+        floating = fit(groups, dosage.astype(float), trait.astype(float))
+        self.assertEqual(integer, floating)
+        np.testing.assert_equal(original, dosage)
+
+    def test_csv_whitespace_cannot_create_duplicate_samples(self):
+        self.source.write_text("sample_id,group,trait,snp\na,A,1,0\n a ,B,2,1\n")
+        with self.assertRaisesRegex(ValueError, "sample ID"):
+            read_input(self.source)
+
     def test_removing_supported_group_leaves_sparse_fit(self):
         groups = np.repeat(["sparse", "supported"], 20)
         calls = np.array([0.] * 19 + [1.] + [0., 2.] * 10)
@@ -152,6 +168,16 @@ class AssociationTests(unittest.TestCase):
         self.assertEqual(result.returncode, 1)
         self.assertIn("Duplicate association", json.loads(result.stdout)["error"])
 
+    def test_duplicate_records_fail_in_audit_and_runner(self):
+        for p in ("NA", "1e-9"):
+            self.path.write_text("CHR SNP BP TEST P\n1 rs1 010 ADD " + p
+                                 + "\n1 rs1 10 ADD 1e-9\n")
+            with self.assertRaisesRegex(ValueError, "Duplicate association record"):
+                summarize_association(self.path, DEFAULT_THRESHOLD)
+            result = cli("audit.py", "results", self.path)
+            self.assertEqual(result.returncode, 1)
+            self.assertIn("Duplicate association record", json.loads(result.stdout)["error"])
+
     def test_no_valid_additive_tests_is_distinct_from_no_significant_hits(self):
         for p, code, hits in (("NA", 1, None), ("0.9", 0, 0)):
             with self.subTest(p=p):
@@ -186,7 +212,7 @@ class InputAuditTests(unittest.TestCase):
     def test_tsv_blank_and_numeric_missing_values(self):
         self.phenotype.write_text("FID\tIID\ttrait\na\ta\t\nb\tb\t-9.0\n"
                                   "c\tc\t3\nd\td\t4\n", encoding="utf-8-sig")
-        report = self.audit("linear")
+        report = self.audit("linear", expected_code=1)
         self.assertEqual(report["missing_trait"], 2)
         self.assertEqual(report["complete_samples"], 2)
         covariates = self.prefix.with_suffix(".covar")
@@ -213,7 +239,7 @@ class InputAuditTests(unittest.TestCase):
     def test_logistic_zero_is_missing_in_whitespace_table(self):
         self.phenotype.write_text("FID IID trait\na a 0.0\nb b 1\nc c 2\nd d -9\n",
                                   encoding="utf-8")
-        report = self.audit("logistic")
+        report = self.audit("logistic", expected_code=1)
         self.assertEqual(report["missing_trait"], 2)
         self.assertEqual((report["controls"], report["cases"]), (1, 1))
 
@@ -289,6 +315,38 @@ class LogAuditTests(unittest.TestCase):
             self.assertEqual(evidence[-1]["line"], 31)
             self.assertTrue(evidence[-1]["checks"])
             self.assertNotIn(31, [entry["line"] for entry in log["tail"]])
+
+
+class MaizePreparationTests(unittest.TestCase):
+    def test_existing_output_and_duplicate_taxa_are_rejected(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            output = root / "maize.csv"
+            output.write_text("keep")
+            with self.assertRaises(FileExistsError):
+                prepare(root / "traits", root / "hapmap", output)
+            self.assertEqual(output.read_text(), "keep")
+            traits = root / "traits"
+            traits.write_text("Taxa\tEarHT\na\t1\na\t2\n")
+            with self.assertRaisesRegex(ValueError, "duplicate trait sample"):
+                prepare(traits, root / "hapmap", root / "new.csv")
+
+    def test_valid_example_missing_traits_and_hapmap_validation(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            traits, hapmap = root / "traits", root / "hapmap"
+            traits.write_text("Taxa\tEarHT\na\t1\nb\t2\nc\t3\nd\tNA\n")
+            header = [f"meta{i}" for i in range(11)] + list("abcd")
+            records = [[f"rs{i}", "A/G", chrom] + ["0"] * 8 + ["AA", "AG", "GG", "NN"]
+                       for i, chrom in enumerate(["1", "1", "1", "2"])]
+            content = "\n".join("\t".join(row) for row in [header, *records]) + "\n"
+            hapmap.write_text(content)
+            output = root / "new.csv"
+            prepare(traits, hapmap, output)
+            self.assertEqual(len(output.read_text().splitlines()), 4)
+            hapmap.write_text(content + "\t".join(records[-1]) + "\n")
+            with self.assertRaisesRegex(ValueError, "duplicate marker"):
+                prepare(traits, hapmap, root / "other.csv")
 
 
 class ValidationTests(unittest.TestCase):

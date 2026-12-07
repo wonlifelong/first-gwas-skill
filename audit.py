@@ -6,7 +6,7 @@ import math
 from pathlib import Path
 
 from diagnose import scan_log
-from gwas import DEFAULT_THRESHOLD, association_header, inspect
+from gwas import DEFAULT_THRESHOLD, additive_records, association_header, inspect
 
 
 def sample_table(path, fields):
@@ -110,6 +110,9 @@ def inputs(args):
         elif len(eligible) <= len(args.covar_cols) + 2:
             report.update(status="error",
                           error="Too few complete samples for the intercept, SNP and covariates")
+    elif len(eligible) <= 2:
+        report.update(status="error",
+                      error="Too few complete samples for the intercept and SNP")
     return report
 
 
@@ -125,25 +128,14 @@ def results(args):
     best = None
     with args.file.open(encoding="utf-8-sig") as stream:
         header = association_header(stream)
-        test, p = header.index("TEST"), header.index("P")
-        for number, line in enumerate(stream, 2):
-            row = line.split()
-            if not row:
-                continue
-            if len(row) != len(header):
-                raise ValueError(f"Invalid association row at line {number}")
-            if row[test] != "ADD":
-                continue
+        for row, value in additive_records(stream, header):
             total += 1
-            if row[p].upper() in {"NA", "NAN", "."}:
+            if value is None:
                 continue
-            value = float(row[p])
-            if not 0 <= value <= 1:
-                raise ValueError(f"Invalid P value at line {number}")
             valid += 1
             hits += value < args.threshold
             if best is None or value < best["P"]:
-                best = dict(zip(header, row))
+                best = dict(row)
                 best["P"] = value
     report = dict(add_tests=total, valid_tests=valid, missing_tests=total-valid,
                   threshold=args.threshold, significant_rows=hits if valid else None, top_hit=best)

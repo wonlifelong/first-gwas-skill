@@ -65,30 +65,55 @@ def association_header(stream):
     return header
 
 
+def additive_records(stream, header):
+    """Yield validated ADD rows and P values, retaining missing tests as None."""
+    seen = {}
+    identity = [field for field in ("CHR", "BP", "SNP", "TEST") if field in header]
+    for number, line in enumerate(stream, 2):
+        fields = line.split()
+        if not fields:
+            continue
+        if len(fields) != len(header):
+            raise ValueError(f"Invalid association row at line {number}")
+        row = dict(zip(header, fields))
+        if row["TEST"] != "ADD":
+            continue
+        if "BP" in row:
+            try:
+                bp = int(row["BP"])
+            except ValueError:
+                raise ValueError(f"Invalid BP at line {number}") from None
+            if bp < 0:
+                raise ValueError(f"Invalid BP at line {number}")
+        if "SNP" in row or {"CHR", "BP"}.issubset(header):
+            key = tuple(str(bp) if field == "BP" else row[field] for field in identity)
+            if key in seen:
+                raise ValueError(f"Duplicate association record at line {number}; "
+                                 f"first occurrence at line {seen[key]}")
+            seen[key] = number
+        if row["P"].upper() in {"NA", "NAN", "."}:
+            yield row, None
+            continue
+        try:
+            value = float(row["P"])
+        except ValueError:
+            raise ValueError(f"Invalid P value at line {number}") from None
+        if not 0 <= value <= 1:
+            raise ValueError(f"Invalid P value at line {number}")
+        yield row, value
+
+
 def summarize_association(path, threshold):
     hits = 0
     with path.open(encoding="utf-8-sig") as stream:
         header = association_header(stream)
-        test, p = header.index("TEST"), header.index("P")
-
         def additive_rows():
             nonlocal hits
-            for number, line in enumerate(stream, 2):
-                row = line.split()
-                if not row:
+            for row, value in additive_records(stream, header):
+                if value is None:
                     continue
-                if len(row) != len(header):
-                    raise ValueError(f"Invalid association row at line {number}")
-                if row[test] != "ADD" or row[p].upper() in {"NA", "NAN", "."}:
-                    continue
-                try:
-                    value = float(row[p])
-                except ValueError:
-                    raise ValueError(f"Invalid P value at line {number}") from None
-                if not 0 <= value <= 1:
-                    raise ValueError(f"Invalid P value at line {number}")
                 hits += value < threshold
-                yield value, row
+                yield value, [row[field] for field in header]
 
         ranked = [row for _, row in heapq.nsmallest(20, additive_rows(), key=lambda item: item[0])]
     if not ranked:

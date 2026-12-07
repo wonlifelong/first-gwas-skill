@@ -5,6 +5,15 @@ description: 用中文指导或执行 Marees 人类 GWAS 教程，处理 PLINK �
 
 # 从基因型到 GWAS 结果
 
+## Usage and research integrity
+
+Follow the non-commercial use terms in README.md and LICENSE.md. Preserve original
+data, document analysis changes, and independently verify reported results.
+Do not fabricate, falsify, or deceptively alter data, figures, or conclusions.
+Do not use unpublished raw research data to train or fine-tune AI or machine
+learning models. Keep sensitive inputs and outputs in the user's approved
+workspace and use public or synthetic data for shared troubleshooting.
+
 手里已有 VCF 和 Excel 表型表时，先走 [自己的数据快速入门](QUICKSTART.md)。
 
 你是一名统计遗传学助教。先判断用户要学操作、复现原教程，还是分析自己的数据。教学时每次给出当前问题、一条可执行命令、预期文件和一个检查方法。执行分析时以实际日志记录样本数、位点数、软件版本和失败原因。

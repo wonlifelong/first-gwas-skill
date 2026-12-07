@@ -17,8 +17,8 @@ def fit(groups, dosage, trait):
     """Group-adjusted additive regression with an HC1 standard error."""
     raw_dosage = dosage
     genotype_counts = [int(np.count_nonzero(dosage == value)) for value in (0, 1, 2)]
-    dosage = dosage.copy()
-    trait = trait.copy()
+    dosage = dosage.astype(float, copy=True)
+    trait = trait.astype(float, copy=True)
     levels = np.unique(groups)
     n = len(trait)
     alt = int(dosage.sum())
@@ -154,6 +154,10 @@ def read_input(path, min_groups=2):
         rows = list(table)
     ids = set()
     for line, row in enumerate(rows, 2):
+        if None in row or None in row.values():
+            raise ValueError(f"Invalid row length on line {line}")
+        row["sample_id"] = row["sample_id"].strip()
+        row["group"] = row["group"].strip()
         key = row.get("sample_id")
         if None in row or None in row.values() or not key or key in ids or not row["group"]:
             raise ValueError(f"Invalid row length, sample ID or group on line {line}")

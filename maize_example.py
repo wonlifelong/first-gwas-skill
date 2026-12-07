@@ -6,14 +6,42 @@ import numpy as np
 
 
 def prepare(traits, hapmap, dest):
-    with traits.open() as stream:
-        heights = {r["Taxa"]:float(r["EarHT"]) for r in csv.DictReader(stream,delimiter="\t")}
-    with hapmap.open() as stream:
+    if dest.exists() or dest.is_symlink():
+        raise FileExistsError(f"Output path already exists: {dest}")
+    heights = {}
+    with traits.open(encoding="utf-8-sig") as stream:
+        table = csv.DictReader(stream, delimiter="\t")
+        header = table.fieldnames or []
+        if len(set(header)) != len(header) or not {"Taxa", "EarHT"}.issubset(header):
+            raise ValueError("Trait table needs unique column names including Taxa and EarHT")
+        for number, row in enumerate(table, 2):
+            if None in row or None in row.values():
+                raise ValueError(f"Invalid trait row at line {number}")
+            sample = row["Taxa"].strip()
+            if not sample or sample in heights:
+                raise ValueError(f"Empty or duplicate trait sample at line {number}")
+            token = row["EarHT"].strip()
+            value = np.nan if token.upper() in {"", "NA", "NAN", "."} else float(token)
+            if np.isinf(value):
+                raise ValueError(f"Infinite trait value at line {number}")
+            heights[sample] = value
+    with hapmap.open(encoding="utf-8-sig") as stream:
         reader = csv.reader(stream,delimiter="\t")
-        ids = next(reader)[11:]
+        header = next(reader, [])
+        ids = [sample.strip() for sample in header[11:]]
+        if not ids or any(not sample for sample in ids) or len(ids) != len(set(ids)):
+            raise ValueError("HapMap needs unique nonempty sample IDs after its 11 metadata columns")
         samples = [i for i,s in enumerate(ids) if np.isfinite(heights.get(s,np.nan))]
+        if len(samples) < 3:
+            raise ValueError("At least three matched samples with finite EarHT are required")
         candidates, markers = {}, []
-        for row in reader:
+        seen = set()
+        for number, row in enumerate(reader, 2):
+            if len(row) != len(header):
+                raise ValueError(f"Invalid HapMap row at line {number}")
+            if not row[0] or row[0] in seen:
+                raise ValueError(f"Empty or duplicate marker ID at line {number}")
+            seen.add(row[0])
             alleles = row[1].split("/")
             if len(alleles)!=2 or any(a not in "ACGT" or len(a)!=1 for a in alleles):
                 continue
@@ -32,7 +60,7 @@ def prepare(traits, hapmap, dest):
     pc=vectors[:,-1]
     pc*=np.sign(pc[np.argmax(abs(pc))])
     groups=np.digitize(pc,np.quantile(pc,[1/3,2/3]))
-    with dest.open("w",newline="") as stream:
+    with dest.open("x", newline="", encoding="utf-8") as stream:
         writer=csv.writer(stream)
         writer.writerow(["sample_id","group","trait",*candidates])
         for j,i in enumerate(samples):
@@ -44,4 +72,7 @@ if __name__=="__main__":
     for key in ["traits","hapmap","output"]:
         parser.add_argument(key,type=Path)
     args=parser.parse_args()
-    prepare(args.traits,args.hapmap,args.output)
+    try:
+        prepare(args.traits,args.hapmap,args.output)
+    except (ValueError, OSError, csv.Error) as error:
+        parser.exit(1, f"Error: {error}\n")

@@ -2,6 +2,37 @@
 
 A Chinese-language skill and command-line toolkit for learning, running, and troubleshooting a first genome-wide association study (GWAS). It checks inputs and existing results, runs a baseline PLINK 1.9 workflow, and shows how candidate SNP estimates change when a group is left out.
 
+## Disclaimer and permitted use
+
+This repository is provided free of charge, with its source code publicly
+available, solely for personal and team non-commercial learning and research
+analysis. Commercial use is prohibited. The author's original contributions
+are covered by the [non-commercial source-available terms](LICENSE.md).
+Third-party software, methods, and datasets remain subject to their own rights
+and terms.
+
+The author developed this project by referring to and building on previous
+research, tutorials, and software, credited below. Implementation errors,
+statistical limitations, and inaccurate outputs may occur. Independently
+double-check the inputs, methods, code outputs, and conclusions before relying
+on results or including them in a publication. Users remain responsible for
+their analyses and reporting.
+
+Data fabrication, falsification, deceptive alteration of data or figures,
+plagiarism, and other forms of academic misconduct are prohibited. Preserve
+original data and document legitimate cleaning, exclusions, transformations,
+and analysis decisions. Clearly identify simulations and exploratory findings.
+
+Do not use unpublished raw research data to train or fine-tune AI or machine
+learning models. Do not upload such data to services that may retain or reuse
+it for model training. Use public or synthetic examples for shared debugging,
+and check your institution's data handling rules before using external services.
+
+The software is provided "as is," without warranty. The author cannot guarantee
+the accuracy, completeness, fitness for a particular purpose, or publication
+suitability of any output. The full use terms and limits of liability appear
+in [LICENSE.md](LICENSE.md).
+
 - [Quick start with your VCF and Excel phenotype table (Chinese)](QUICKSTART.md)
 - [Workflow reference (Chinese)](WORKFLOW.md)
 - [Agent instructions (Chinese)](SKILL.md)
@@ -133,6 +164,30 @@ Rebuild both figures from the outputs above with Python and base R.
 python examples/maize_plot_data.py maize-results.json > maize-effects.csv
 Rscript examples/plot_examples.R maize-effects.csv calibration-new.csv docs/figures
 ```
+
+## Current scope and known limitations
+
+- The automated runner uses PCA-adjusted ordinary regression and fixed
+  human-style filtering defaults. Plant chromosome definitions, HWE assumptions,
+  extra covariates, and related panels need study-specific analysis choices.
+- Candidate sensitivity fits adjust group means and assume independent lines.
+  Kinship correction, family-clustered inference, and alignment with all original
+  GWAS covariates require further implementation and validation.
+- The 0/1/2 candidate CSV describes diploid allele counts and continuous traits.
+  Encode missing values as empty, NA, NaN, or a dot. A numeric -9 in this CSV is
+  treated as a measured trait value; the PLINK phenotype-table audit uses -9 as
+  its missing-value convention.
+- Preflight checks identify some unusable inputs. Per-marker genotype missingness,
+  collinearity with a SNP, and logistic separation can still cause an association
+  test to fail. Check the association logs and missing-test counts.
+- QQ plots cannot detect whether an input was preselected. Sensitivity ranges
+  and passing automated tests do not establish the truth of an association.
+- Public teaching data retain upstream reuse terms. Local report files can contain
+  sensitive identifiers and paths, and external AI or file sharing has its own
+  data handling settings.
+- Linux CI covers simulated PLINK workflows and example plotting. Slurm execution,
+  very large cohorts, and comprehensive calibration across real sampling designs
+  remain unverified.
 
 ## Data privacy and responsible research use
 

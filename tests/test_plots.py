@@ -75,6 +75,16 @@ class PlotTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "every PCA sample"):
             pca_plot(args)
 
+    def test_headered_pca_uses_names_and_rejects_duplicate_headers(self):
+        self.input.write_text("FID IID PC2 PC1\na a 100 1\nb b 200 2\n")
+        args = SimpleNamespace(input=self.input, groups=None, x_pc=1, y_pc=2, title=None)
+        fig = pca_plot(args)
+        np.testing.assert_equal(fig.axes[0].collections[0].get_offsets(), [[1, 100], [2, 200]])
+        for header in ("FID IID PC1 PC1", "FID IID PC1 PC3"):
+            self.input.write_text(header + "\na a 1 2\n")
+            with self.assertRaises(ValueError):
+                pca_plot(args)
+
     def test_genotype_counts_use_complete_pairs(self):
         self.input.write_text("sample_id,group,trait,snp\na,A,1,0\nb,A,2,1\n"
                               "c,B,NA,2\nd,B,4,2\n")
