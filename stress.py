@@ -216,6 +216,10 @@ def main():
                                  "min_informative_carriers_per_allele": MIN_INFORMATIVE_CARRIERS,
                                  "max_partial_leverage": MAX_PARTIAL_LEVERAGE,
                              },
+                             "inference_assumption": (
+                                 "The HC1 and Wald tests assume independent samples; "
+                                 "these models do not account for family or kinship correlation."
+                             ),
                              "random_effect_range_definition": (
                                  "Empirical 2.5th and 97.5th percentiles of supported fits "
                                  "after dropping equally many random individuals."

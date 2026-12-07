@@ -52,7 +52,9 @@ class StressTests(unittest.TestCase):
         output = self.root / "report.json"
         result = cli("stress.py", "--input", self.source, "--out", output, "--draws", 1)
         self.assertEqual(result.returncode, 0, result.stderr)
-        locus = json.loads(output.read_text(encoding="utf-8"))["loci"]["snp"]
+        report = json.loads(output.read_text(encoding="utf-8"))
+        self.assertIn("independent samples", report["inference_assumption"])
+        locus = report["loci"]["snp"]
         self.assertEqual(locus["group_coverage"], {
             "A": {"input_n": 4, "complete_n": 4},
             "B": {"input_n": 1, "complete_n": 0},
@@ -182,6 +184,39 @@ class InputAuditTests(unittest.TestCase):
         report = self.audit("logistic")
         self.assertEqual(report["missing_trait"], 2)
         self.assertEqual((report["controls"], report["cases"]), (1, 1))
+
+    def test_check_rejects_malformed_bim_even_when_bed_size_matches(self):
+        bim = self.prefix.with_suffix(".bim")
+        for line, error in (("not a BIM record", "expected six BIM fields"),
+                            ("1 rs1 nan 1 A G", "invalid genetic distance"),
+                            ("1 rs1 0 1.5 A G", "invalid base-pair coordinate")):
+            with self.subTest(line=line):
+                bim.write_text("\n" + line + "\n", encoding="utf-8")
+                result = cli("gwas.py", "check", "--bfile", self.prefix, "--json")
+                report = json.loads(result.stdout)
+                self.assertEqual(result.returncode, 1)
+                self.assertIn(f".bim:2: {error}", report["error_detail"])
+        bim.write_text("\n1 rs1 0 1 A G\n\n", encoding="utf-8")
+        result = cli("gwas.py", "check", "--bfile", self.prefix, "--json")
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertEqual(json.loads(result.stdout)["counts"]["input"]["variants"], 1)
+
+
+class LogAuditTests(unittest.TestCase):
+    def test_warnings_cannot_crowd_out_first_failure(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "plink.log"
+            path.write_text("Warning: recoverable error in an optional step\n" * 30
+                            + "Error: failed to open input\n" + "cleanup\n" * 9,
+                            encoding="utf-8")
+            result = cli("audit.py", "logs", path)
+            self.assertEqual(result.returncode, 0, result.stdout)
+            log = json.loads(result.stdout)["files"][0]
+            evidence = log["evidence"]
+            self.assertEqual(len(evidence), 30)
+            self.assertEqual(evidence[-1]["line"], 31)
+            self.assertTrue(evidence[-1]["checks"])
+            self.assertNotIn(31, [entry["line"] for entry in log["tail"]])
 
 
 class ValidationTests(unittest.TestCase):

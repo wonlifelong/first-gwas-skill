@@ -74,23 +74,34 @@ def inputs(args):
 
 
 def logs(args):
+    failure = re.compile(r"\b(error|fatal|killed|failed|cancelled|timeout|oom)\b|out of memory", re.I)
+    warning = re.compile(r"\bwarning\b", re.I)
+    explicit_warning = re.compile(r"^\s*warning\s*:", re.I)
     files = []
     for path in args.files:
         tail = deque(maxlen=8)
-        issues = []
+        errors = []
+        warnings = []
         commands = []
         with path.open(encoding="utf-8-sig", errors="replace") as stream:
             for number, line in enumerate(stream, 1):
                 item = dict(line=number, text=line.rstrip())
                 tail.append(item)
-                if re.search(r"\b(error|fatal|killed|failed|cancelled|timeout|oom|warning)\b|out of memory", line, re.I):
-                    if len(issues) < 30:
-                        issues.append(dict(item, checks=[hint for pattern, hint in RULES
-                                                       if re.search(pattern, line, re.I)]))
+                if failure.search(line) and not explicit_warning.search(line):
+                    bucket = errors
+                elif warning.search(line):
+                    bucket = warnings
+                else:
+                    bucket = None
+                if bucket is not None and len(bucket) < 30:
+                    bucket.append(dict(item, checks=[hint for pattern, hint in RULES
+                                                    if re.search(pattern, line, re.I)]))
                 if re.match(r"\s*(?:\+\s*)?(?:\S*/)?plink(?:2)?(?:\.exe)?\s", line, re.I):
                     if len(commands) < 20:
                         commands.append(item)
-        files.append(dict(path=str(path.resolve()), evidence=issues, command_lines=commands, tail=list(tail)))
+        evidence = sorted((errors + warnings)[:30], key=lambda item: item["line"])
+        files.append(dict(path=str(path.resolve()), evidence=evidence,
+                          command_lines=commands, tail=list(tail)))
     return dict(files=files)
 
 

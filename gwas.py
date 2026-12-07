@@ -2,6 +2,7 @@
 import argparse
 import json
 import heapq
+import math
 import re
 from collections import deque
 import shutil
@@ -23,8 +24,24 @@ def inspect(prefix):
             if len(row) != 6 or tuple(row[:2]) in ids:
                 raise ValueError("Invalid FAM row or duplicate FID/IID")
             ids.add(tuple(row[:2]))
-    with open(str(prefix) + ".bim") as f:
-        variants = sum(1 for _ in f)
+    bim = Path(str(prefix) + ".bim")
+    variants = 0
+    with bim.open(encoding="utf-8-sig") as f:
+        for line_no, line in enumerate(f, 1):
+            fields = line.split()
+            if not fields:
+                continue
+            if len(fields) != 6:
+                raise ValueError(f"{bim}:{line_no}: expected six BIM fields")
+            try:
+                distance = float(fields[2])
+            except ValueError:
+                raise ValueError(f"{bim}:{line_no}: invalid genetic distance") from None
+            if not math.isfinite(distance):
+                raise ValueError(f"{bim}:{line_no}: invalid genetic distance")
+            if not re.fullmatch(r"[+-]?[0-9]+", fields[3]):
+                raise ValueError(f"{bim}:{line_no}: invalid base-pair coordinate")
+            variants += 1
     bed = Path(str(prefix) + ".bed")
     with bed.open("rb") as f:
         if f.read(3) != bytes([108, 27, 1]):
