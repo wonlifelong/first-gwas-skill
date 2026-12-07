@@ -50,11 +50,25 @@ class StressTests(unittest.TestCase):
         self.assertEqual(self.source.read_bytes(), original)
         self.assertFalse(report.exists())
 
+    def test_no_estimable_candidate_effects_returns_failure_and_keeps_report(self):
+        self.source.write_text("sample_id,group,trait,snp\na,A,NA,0\nb,B,NA,2\n",
+                               encoding="utf-8")
+        output = self.root / "report.json"
+        result = cli("stress.py", "--input", self.source, "--out", output, "--draws", 1)
+        self.assertEqual(result.returncode, 1, result.stderr)
+        report = json.loads(output.read_text(encoding="utf-8"))
+        self.assertEqual(report["status"], "error")
+        self.assertEqual((report["total_loci"], report["estimable_loci"],
+                          report["inferential_loci"]), (1, 0, 0))
+        self.assertEqual(report["loci"]["snp"]["full"]["n"], 0)
+
     def test_group_without_complete_samples_is_reported(self):
         output = self.root / "report.json"
         result = cli("stress.py", "--input", self.source, "--out", output, "--draws", 1)
         self.assertEqual(result.returncode, 0, result.stderr)
         report = json.loads(output.read_text(encoding="utf-8"))
+        self.assertEqual(report["status"], "success")
+        self.assertEqual((report["estimable_loci"], report["inferential_loci"]), (1, 0))
         self.assertIn("independent samples", report["inference_assumption"])
         locus = report["loci"]["snp"]
         self.assertEqual(locus["group_coverage"], {
@@ -203,6 +217,27 @@ class InputAuditTests(unittest.TestCase):
         self.assertEqual(report["missing_trait"], 2)
         self.assertEqual((report["controls"], report["cases"]), (1, 1))
 
+    def test_covariate_preflight_detects_rank_and_residual_df(self):
+        self.phenotype.write_text("FID IID trait\na a 1\nb b 2\nc c 3\nd d 4\n",
+                                  encoding="utf-8")
+        covariates = self.prefix.with_suffix(".covar")
+        for second, message, dependent in (
+            ((0, 2, 4, 6), "linearly dependent", ["PC2"]),
+            ((1, 1, 1, 1), "linearly dependent", ["PC2"]),
+            ((0, 1, 0, 1), "Too few complete samples", None),
+        ):
+            with self.subTest(second=second):
+                rows = "".join(f"{sample} {sample} {index} {value}\n"
+                               for index, (sample, value) in enumerate(zip("abcd", second)))
+                covariates.write_text("FID IID PC1 PC2\n" + rows, encoding="utf-8")
+                report = self.audit("linear", "--covar", covariates,
+                                    "--covar-cols", "PC1", "PC2", expected_code=1)
+                self.assertEqual(report["complete_samples"], 4)
+                self.assertIn(message, report["error"])
+                self.assertEqual(report.get("dependent_covariates"), dependent)
+        report = self.audit("linear", "--covar", covariates, "--covar-cols", "PC1")
+        self.assertEqual(report["status"], "success")
+
     def test_check_rejects_malformed_bim_even_when_bed_size_matches(self):
         bim = self.prefix.with_suffix(".bim")
         for line, error in (("not a BIM record", "expected six BIM fields"),
@@ -218,6 +253,15 @@ class InputAuditTests(unittest.TestCase):
         result = cli("gwas.py", "check", "--bfile", self.prefix, "--json")
         self.assertEqual(result.returncode, 0, result.stdout)
         self.assertEqual(json.loads(result.stdout)["counts"]["input"]["variants"], 1)
+
+    def test_check_rejects_duplicate_variant_ids(self):
+        self.prefix.with_suffix(".bed").write_bytes(bytes([108, 27, 1, 0, 0]))
+        self.prefix.with_suffix(".bim").write_text("1 rs1 0 1 A G\n1 rs1 0 2 A C\n",
+                                                  encoding="utf-8")
+        result = cli("gwas.py", "check", "--bfile", self.prefix, "--json")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn(".bim:2: duplicate variant ID 'rs1'",
+                      json.loads(result.stdout)["error_detail"])
 
 
 class LogAuditTests(unittest.TestCase):

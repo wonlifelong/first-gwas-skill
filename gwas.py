@@ -26,6 +26,7 @@ def inspect(prefix):
             ids.add(tuple(row[:2]))
     bim = Path(str(prefix) + ".bim")
     variants = 0
+    variant_ids = set()
     with bim.open(encoding="utf-8-sig") as f:
         for line_no, line in enumerate(f, 1):
             fields = line.split()
@@ -41,6 +42,10 @@ def inspect(prefix):
                 raise ValueError(f"{bim}:{line_no}: invalid genetic distance")
             if not re.fullmatch(r"[+-]?[0-9]+", fields[3]):
                 raise ValueError(f"{bim}:{line_no}: invalid base-pair coordinate")
+            variant_id = fields[1]
+            if variant_id in variant_ids:
+                raise ValueError(f"{bim}:{line_no}: duplicate variant ID {variant_id!r}")
+            variant_ids.add(variant_id)
             variants += 1
     bed = Path(str(prefix) + ".bed")
     with bed.open("rb") as f:

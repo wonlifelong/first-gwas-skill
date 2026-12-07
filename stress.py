@@ -211,7 +211,13 @@ def main():
         results = {name: audit(groups, outcome, dosage, args.draws, args.seed)
                    for name, dosage in loci.items()}
         adjust_interactions(results)
-        report = json.dumps({"draws": args.draws, "seed": args.seed,
+        estimable = sum(locus["full"]["beta"] is not None for locus in results.values())
+        inferential = sum(locus["full"]["status"] == "ok" for locus in results.values())
+        report = json.dumps({"status": "success" if estimable else "error",
+                             "error": None if estimable else "No estimable candidate effects",
+                             "total_loci": len(results), "estimable_loci": estimable,
+                             "inferential_loci": inferential,
+                             "draws": args.draws, "seed": args.seed,
                              "inference_screen": {
                                  "min_informative_carriers_per_allele": MIN_INFORMATIVE_CARRIERS,
                                  "max_partial_leverage": MAX_PARTIAL_LEVERAGE,
@@ -229,6 +235,8 @@ def main():
             stream.write(report + "\n")
     except (ValueError, OSError, csv.Error) as error:
         parser.exit(1, f"Error: {error}\n")
+    if not estimable:
+        parser.exit(1, "Error: No estimable candidate effects. See the JSON report.\n")
 
 
 if __name__ == "__main__":

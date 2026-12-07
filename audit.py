@@ -41,6 +41,28 @@ def numeric_value(token):
     return None if value == -9 else value
 
 
+def dependent_covariates(names, rows):
+    """Check numerical rank with an intercept and unit-scaled covariate columns."""
+    basis = [[1 / math.sqrt(len(rows))] * len(rows)]
+    dependent = []
+    for name, column in zip(names, zip(*rows)):
+        scale = max(map(abs, column))
+        if scale == 0:
+            dependent.append(name)
+            continue
+        vector = [value / scale for value in column]
+        original_norm = math.sqrt(math.fsum(value * value for value in vector))
+        for direction in basis:
+            projection = math.fsum(x * y for x, y in zip(vector, direction))
+            vector = [x - projection * y for x, y in zip(vector, direction)]
+        norm = math.sqrt(math.fsum(value * value for value in vector))
+        if norm <= 1e-10 * original_norm:
+            dependent.append(name)
+        else:
+            basis.append([value / norm for value in vector])
+    return dependent
+
+
 def inputs(args):
     samples, variants = inspect(args.bfile)
     with Path(args.bfile + ".fam").open() as stream:
@@ -60,9 +82,12 @@ def inputs(args):
                   missing_trait=len(matched-eligible))
     if args.covar:
         covars = sample_table(args.covar, args.covar_cols)
-        eligible = {key for key in eligible.intersection(covars)
-                    if all(value is not None and math.isfinite(value)
-                           for value in map(numeric_value, covars[key]))}
+        complete_covars = {}
+        for key in sorted(eligible.intersection(covars)):
+            row = [numeric_value(value) for value in covars[key]]
+            if all(value is not None and math.isfinite(value) for value in row):
+                complete_covars[key] = row
+        eligible = complete_covars.keys()
     report["complete_samples"] = len(eligible)
     values = Counter(float(phenotypes[key][0]) for key in eligible)
     if args.model == "logistic":
@@ -77,6 +102,14 @@ def inputs(args):
         report.update(status="error", error="Logistic regression needs both controls (1) and cases (2)")
     elif args.model == "linear" and not report["trait_varies"]:
         report.update(status="error", error="Linear regression needs a phenotype that varies")
+    elif args.covar:
+        dependent = dependent_covariates(args.covar_cols, complete_covars.values())
+        if dependent:
+            report.update(status="error", error="Covariates are constant or linearly dependent",
+                          dependent_covariates=dependent)
+        elif len(eligible) <= len(args.covar_cols) + 2:
+            report.update(status="error",
+                          error="Too few complete samples for the intercept, SNP and covariates")
     return report
 
 
