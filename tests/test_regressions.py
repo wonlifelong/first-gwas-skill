@@ -1,4 +1,5 @@
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -16,7 +17,8 @@ ROOT = Path(__file__).resolve().parents[1]
 
 def cli(script, *args):
     return subprocess.run([sys.executable, str(ROOT / script), *map(str, args)],
-                          capture_output=True, text=True, check=False)
+                          capture_output=True, encoding="utf-8", check=False,
+                          env={**os.environ, "PYTHONIOENCODING": "utf-8"})
 
 
 class StressTests(unittest.TestCase):
@@ -161,10 +163,10 @@ class InputAuditTests(unittest.TestCase):
             encoding="utf-8")
         self.phenotype = self.prefix.with_suffix(".tsv")
 
-    def audit(self, model, *args):
+    def audit(self, model, *args, expected_code=0):
         result = cli("audit.py", "inputs", "--bfile", self.prefix, "--pheno",
                      self.phenotype, "--trait", "trait", "--model", model, *args)
-        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertEqual(result.returncode, expected_code, result.stdout)
         return json.loads(result.stdout)
 
     def test_tsv_blank_and_numeric_missing_values(self):
@@ -175,8 +177,24 @@ class InputAuditTests(unittest.TestCase):
         self.assertEqual(report["complete_samples"], 2)
         covariates = self.prefix.with_suffix(".covar")
         covariates.write_text("FID\tIID\tPC1\nc\tc\t-9.0\nd\td\t\n", encoding="utf-8")
-        report = self.audit("linear", "--covar", covariates, "--covar-cols", "PC1")
+        report = self.audit("linear", "--covar", covariates, "--covar-cols", "PC1",
+                            expected_code=1)
         self.assertEqual(report["complete_samples"], 0)
+        self.assertIn("No samples with complete", report["error"])
+
+    def test_zero_matches_and_unusable_traits_fail_with_counts(self):
+        for model, rows, matched, complete, message in (
+            ("linear", "x x 2\ny y 3\n", 0, 0, "No matching FID/IID"),
+            ("linear", "a a 2\nb b 2\n", 2, 2, "phenotype that varies"),
+            ("logistic", "a a 0\nb b 1\n", 2, 1, "both controls (1) and cases (2)"),
+        ):
+            with self.subTest(model=model, rows=rows):
+                self.phenotype.write_text("FID IID trait\n" + rows, encoding="utf-8")
+                report = self.audit(model, expected_code=1)
+                self.assertEqual(report["status"], "error")
+                self.assertEqual(report["matched"], matched)
+                self.assertEqual(report["complete_samples"], complete)
+                self.assertIn(message, report["error"])
 
     def test_logistic_zero_is_missing_in_whitespace_table(self):
         self.phenotype.write_text("FID IID trait\na a 0.0\nb b 1\nc c 2\nd d -9\n",
@@ -203,6 +221,16 @@ class InputAuditTests(unittest.TestCase):
 
 
 class LogAuditTests(unittest.TestCase):
+    def test_standalone_preserves_first_error(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "plink.log"
+            path.write_text("Error: failed to open input\n" + "Warning: cleanup\n" * 35,
+                            encoding="utf-8")
+            result = cli("diagnose.py", path)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn("1: Error: failed to open input", result.stdout)
+            self.assertIn("建议核对", result.stdout)
+
     def test_warnings_cannot_crowd_out_first_failure(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "plink.log"

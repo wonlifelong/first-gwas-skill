@@ -1,12 +1,11 @@
 """Read existing GWAS inputs, logs or association output and print JSON."""
 import argparse
-from collections import Counter, deque
+from collections import Counter
 import json
 import math
 from pathlib import Path
-import re
 
-from diagnose import RULES
+from diagnose import scan_log
 from gwas import DEFAULT_THRESHOLD, association_header, inspect
 
 
@@ -70,39 +69,22 @@ def inputs(args):
         report.update(controls=values[1], cases=values[2], both_classes=len(values) == 2)
     else:
         report["trait_varies"] = len(values) > 1
+    if not matched:
+        report.update(status="error", error="No matching FID/IID pairs between genotype and phenotype")
+    elif not eligible:
+        report.update(status="error", error="No samples with complete phenotype and covariates")
+    elif args.model == "logistic" and not report["both_classes"]:
+        report.update(status="error", error="Logistic regression needs both controls (1) and cases (2)")
+    elif args.model == "linear" and not report["trait_varies"]:
+        report.update(status="error", error="Linear regression needs a phenotype that varies")
     return report
 
 
 def logs(args):
-    failure = re.compile(r"\b(error|fatal|killed|failed|cancelled|timeout|oom)\b|out of memory", re.I)
-    warning = re.compile(r"\bwarning\b", re.I)
-    explicit_warning = re.compile(r"^\s*warning\s*:", re.I)
-    files = []
-    for path in args.files:
-        tail = deque(maxlen=8)
-        errors = []
-        warnings = []
-        commands = []
-        with path.open(encoding="utf-8-sig", errors="replace") as stream:
-            for number, line in enumerate(stream, 1):
-                item = dict(line=number, text=line.rstrip())
-                tail.append(item)
-                if failure.search(line) and not explicit_warning.search(line):
-                    bucket = errors
-                elif warning.search(line):
-                    bucket = warnings
-                else:
-                    bucket = None
-                if bucket is not None and len(bucket) < 30:
-                    bucket.append(dict(item, checks=[hint for pattern, hint in RULES
-                                                    if re.search(pattern, line, re.I)]))
-                if re.match(r"\s*(?:\+\s*)?(?:\S*/)?plink(?:2)?(?:\.exe)?\s", line, re.I):
-                    if len(commands) < 20:
-                        commands.append(item)
-        evidence = sorted((errors + warnings)[:30], key=lambda item: item["line"])
-        files.append(dict(path=str(path.resolve()), evidence=evidence,
-                          command_lines=commands, tail=list(tail)))
-    return dict(files=files)
+    return dict(files=[
+        dict(path=str(path.resolve()), **scan_log(path, evidence_limit=30, command_limit=20))
+        for path in args.files
+    ])
 
 
 def results(args):

@@ -13,25 +13,48 @@ RULES = [
     (r"unrecognized flag|unknown option", "核对日志首行的 PLINK 版本和该版本的命令参数。"),
 ]
 
+FAILURE = re.compile(r"\b(error|fatal|killed|failed|cancelled|timeout|oom|exception)\b|out of memory", re.I)
+WARNING = re.compile(r"\bwarning\b", re.I)
+EXPLICIT_WARNING = re.compile(r"^\s*warning\s*:", re.I)
+PLINK_COMMAND = re.compile(r"\s*(?:\+\s*)?(?:\S*/)?plink(?:2)?(?:\.exe)?\s", re.I)
+
+
+def scan_log(path, evidence_limit, command_limit=0):
+    tail = deque(maxlen=8)
+    errors = []
+    warnings = []
+    commands = []
+    with path.open(encoding="utf-8-sig", errors="replace") as stream:
+        for number, line in enumerate(stream, 1):
+            item = dict(line=number, text=line.rstrip())
+            tail.append(item)
+            if FAILURE.search(line) and not EXPLICIT_WARNING.search(line):
+                bucket = errors
+            elif WARNING.search(line):
+                bucket = warnings
+            else:
+                bucket = None
+            if bucket is not None and len(bucket) < evidence_limit:
+                bucket.append(dict(item, checks=[hint for pattern, hint in RULES
+                                                if re.search(pattern, line, re.I)]))
+            if len(commands) < command_limit and PLINK_COMMAND.match(line):
+                commands.append(item)
+
+    evidence = sorted((errors + warnings)[:evidence_limit], key=lambda item: item["line"])
+    return dict(evidence=evidence, command_lines=commands, tail=list(tail))
+
 
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("log", type=Path)
     args = p.parse_args()
-    tail = deque(maxlen=8)
-    issues = deque(maxlen=20)
-    with args.log.open(errors="replace") as f:
-        for n, line in enumerate(f, 1):
-            item = (n, line.rstrip())
-            tail.append(item)
-            if re.search(r"error|warning|fatal|killed|failed|exception", line, re.I):
-                issues.append(item)
-    print("匹配到的诊断行" if issues else "日志末尾（需结合退出状态判断）")
-    for n, line in issues or tail:
-        print(f"{n}: {line}")
-        for pattern, hint in RULES:
-            if re.search(pattern, line, re.I):
-                print("  建议核对：" + hint)
+    report = scan_log(args.log, evidence_limit=20)
+    evidence = report["evidence"]
+    print("匹配到的诊断行" if evidence else "日志末尾（需结合退出状态判断）")
+    for item in evidence or report["tail"]:
+        print(f'{item["line"]}: {item["text"]}')
+        for hint in item.get("checks", []):
+            print("  建议核对：" + hint)
 
 
 if __name__ == "__main__":
