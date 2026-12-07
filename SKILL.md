@@ -123,7 +123,7 @@ python3 gwas.py run --bfile cohort --model linear --out quantitative01 --json
 
 成功后先报告模型、输入及亲缘过滤后的人数和位点数。比较 counts 中相邻阶段，单步损失超过 30% 可优先复核，给出分子、分母及对应日志；PCA 使用剪枝位点，其数量下降属于预期。结合 QQ 图、样本量、亲缘、群体结构和多基因性解释 lambda_gc，单个阈值不能判定混杂或证明校正充分。
 
-然后报告 genome_wide_sig_hits，它是完整关联结果中 P < 5×10⁻⁸ 的有效 ADD 行数，相关联的位点可能属于同一信号。该阈值用于人类 GWAS 教学示例。引用 top20.tsv 时列出 CHR、SNP、BP、A1、BETA 或 OR、P。即使显著数为零也报告实际数值。最后给出最需要检查的一份文件及理由。仅收到 JSON 时，可报告 top_hit；需要展示更多位点时，请用户提供 top20.tsv。
+然后报告 threshold 和 genome_wide_sig_hits，后者是完整关联结果中 P 小于该阈值的有效 ADD 行数，相关联的位点可能属于同一信号。人类 GWAS 教学示例默认用 5×10⁻⁸。demo 和 run 均可用 --threshold 指定项目阈值。引用 top20.tsv 时列出 CHR、SNP、BP、A1、BETA 或 OR、P。即使显著数为零也报告实际数值。最后给出最需要检查的一份文件及理由。仅收到 JSON 时，可报告 top_hit；需要展示更多位点时，请用户提供 top20.tsv。
 
 ## 按需进入全流程
 

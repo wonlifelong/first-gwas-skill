@@ -1,0 +1,204 @@
+import json
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+
+import numpy as np
+
+from gwas import DEFAULT_THRESHOLD, summarize_association
+from stress import audit, fit
+
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def cli(script, *args):
+    return subprocess.run([sys.executable, str(ROOT / script), *map(str, args)],
+                          capture_output=True, text=True, check=False)
+
+
+class StressTests(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name)
+        self.source = self.root / "input.csv"
+        self.source.write_text("sample_id,group,trait,snp\n"
+                               "a,A,1,0\nb,A,4,1\nc,A,2,2\nd,A,3,0\ne,B,2,NA\n",
+                               encoding="utf-8")
+
+    def test_output_cannot_overwrite_input_or_existing_report(self):
+        original = self.source.read_bytes()
+        existing = self.root / "existing.json"
+        existing.write_bytes(b"existing report")
+        for output, content in ((self.source, original), (existing, b"existing report")):
+            with self.subTest(output=output):
+                result = cli("stress.py", "--input", self.source, "--out", output, "--draws", 1)
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertEqual(output.read_bytes(), content)
+                self.assertEqual(self.source.read_bytes(), original)
+
+    def test_simulation_cannot_overwrite_existing_input(self):
+        original = self.source.read_bytes()
+        report = self.root / "new.json"
+        result = cli("stress.py", "--simulate", self.source, "--out", report)
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertEqual(self.source.read_bytes(), original)
+        self.assertFalse(report.exists())
+
+    def test_group_without_complete_samples_is_reported(self):
+        output = self.root / "report.json"
+        result = cli("stress.py", "--input", self.source, "--out", output, "--draws", 1)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        locus = json.loads(output.read_text(encoding="utf-8"))["loci"]["snp"]
+        self.assertEqual(locus["group_coverage"], {
+            "A": {"input_n": 4, "complete_n": 4},
+            "B": {"input_n": 1, "complete_n": 0},
+        })
+        self.assertEqual(locus["full"]["status"], "insufficient_allele_support")
+        self.assertEqual(locus["interaction"]["status"], "not_estimable")
+        self.assertEqual(locus["interaction"]["missing_groups"], ["B"])
+        self.assertIsNone(locus["interaction"]["p_holm"])
+
+    def test_single_carrier_cannot_produce_inference_with_either_allele_coding(self):
+        groups = np.repeat("A", 10)
+        dosage = np.array([0.] * 9 + [1.])
+        trait = np.array([0., 1., -1.] * 3 + [3.])
+        for calls in (dosage, 2 - dosage):
+            with self.subTest(dosage=calls):
+                result = fit(groups, calls, trait)
+                self.assertEqual(result["status"], "insufficient_allele_support")
+                self.assertAlmostEqual(abs(result["beta"]), 3)
+                self.assertEqual(result["minor_allele_count"], 1)
+                self.assertIsNone(result["p"])
+                self.assertIsNone(result["ci95"])
+
+    def test_high_leverage_suppresses_inference_despite_carrier_counts(self):
+        calls = np.array([0.] * 14 + [1.] * 5 + [2.])
+        result = fit(np.repeat("A", 20), calls, np.arange(20.))
+        self.assertEqual(result["status"], "high_partial_leverage")
+        self.assertIsNone(result["se"])
+
+    def test_removing_supported_group_leaves_sparse_fit(self):
+        groups = np.repeat(["sparse", "supported"], 20)
+        calls = np.array([0.] * 19 + [1.] + [0., 2.] * 10)
+        trait = np.random.default_rng(7).normal(size=40)
+        result = audit(groups, trait, calls, draws=10, seed=7)
+        self.assertEqual(result["full"]["status"], "ok")
+        self.assertEqual(result["interaction"]["status"], "not_estimable")
+        self.assertIsNone(result["interaction"]["p"])
+        comparison = result["groups"]["supported"]
+        self.assertIsNone(comparison["left_out"]["p"])
+        self.assertEqual(comparison["random_supported_fraction"],
+                         comparison["random_estimable"] / 10)
+
+
+class AssociationTests(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.path = Path(directory.name) / "association.tsv"
+
+    def test_threshold_applies_only_to_valid_additive_tests(self):
+        self.path.write_text("SNP TEST P\nborder ADD 0.01\nbest ADD 0.001\n"
+                             "covar COV 0.0001\nmissing ADD NA\n\n", encoding="utf-8")
+        _, top, hits = summarize_association(self.path, 0.01)
+        self.assertEqual([row[0] for row in top], ["best", "border"])
+        self.assertEqual(hits, 1)
+        result = cli("audit.py", "results", self.path)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(result.stdout)["threshold"], DEFAULT_THRESHOLD)
+
+    def test_invalid_rows_produce_line_numbered_errors(self):
+        for row in ("short ADD", "bad ADD -1", "bad ADD 1.01", "bad ADD inf", "bad ADD typo"):
+            with self.subTest(row=row):
+                self.path.write_text(f"SNP TEST P\n{row}\n", encoding="utf-8")
+                with self.assertRaisesRegex(ValueError, "line 2"):
+                    summarize_association(self.path, 0.01)
+
+    def test_invalid_cli_threshold_is_reported_without_plink(self):
+        result = cli("gwas.py", "demo", "--out", self.path, "--threshold", "nan", "--json")
+        self.assertEqual(result.returncode, 1, result.stderr)
+        report = json.loads(result.stdout)
+        self.assertEqual(report["failed_step"], "preflight")
+        self.assertIn("--threshold", report["error_detail"])
+        self.assertFalse(self.path.exists())
+
+    def test_duplicate_p_column_is_rejected_by_both_entry_points(self):
+        self.path.write_text("SNP TEST P P\nrs1 ADD 1e-9 0.9\n", encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "Duplicate association"):
+            summarize_association(self.path, DEFAULT_THRESHOLD)
+        result = cli("audit.py", "results", self.path)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("Duplicate association", json.loads(result.stdout)["error"])
+
+    def test_no_valid_additive_tests_is_distinct_from_no_significant_hits(self):
+        for p, code, hits in (("NA", 1, None), ("0.9", 0, 0)):
+            with self.subTest(p=p):
+                self.path.write_text(f"SNP TEST P\nrs1 ADD {p}\n", encoding="utf-8")
+                result = cli("audit.py", "results", self.path)
+                self.assertEqual(result.returncode, code, result.stderr)
+                report = json.loads(result.stdout)
+                self.assertEqual(report["status"], "error" if code else "success")
+                self.assertEqual(report["valid_tests"], 1 - code)
+                self.assertEqual(report["missing_tests"], code)
+                self.assertEqual(report["significant_rows"], hits)
+
+
+class InputAuditTests(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.prefix = Path(directory.name) / "genotypes"
+        self.prefix.with_suffix(".bed").write_bytes(bytes([108, 27, 1, 0]))
+        self.prefix.with_suffix(".bim").write_text("1 rs1 0 1 A G\n", encoding="utf-8")
+        self.prefix.with_suffix(".fam").write_text(
+            "".join(f"{sample} {sample} 0 0 0 -9\n" for sample in "abcd"),
+            encoding="utf-8")
+        self.phenotype = self.prefix.with_suffix(".tsv")
+
+    def audit(self, model, *args):
+        result = cli("audit.py", "inputs", "--bfile", self.prefix, "--pheno",
+                     self.phenotype, "--trait", "trait", "--model", model, *args)
+        self.assertEqual(result.returncode, 0, result.stdout)
+        return json.loads(result.stdout)
+
+    def test_tsv_blank_and_numeric_missing_values(self):
+        self.phenotype.write_text("FID\tIID\ttrait\na\ta\t\nb\tb\t-9.0\n"
+                                  "c\tc\t3\nd\td\t4\n", encoding="utf-8-sig")
+        report = self.audit("linear")
+        self.assertEqual(report["missing_trait"], 2)
+        self.assertEqual(report["complete_samples"], 2)
+        covariates = self.prefix.with_suffix(".covar")
+        covariates.write_text("FID\tIID\tPC1\nc\tc\t-9.0\nd\td\t\n", encoding="utf-8")
+        report = self.audit("linear", "--covar", covariates, "--covar-cols", "PC1")
+        self.assertEqual(report["complete_samples"], 0)
+
+    def test_logistic_zero_is_missing_in_whitespace_table(self):
+        self.phenotype.write_text("FID IID trait\na a 0.0\nb b 1\nc c 2\nd d -9\n",
+                                  encoding="utf-8")
+        report = self.audit("logistic")
+        self.assertEqual(report["missing_trait"], 2)
+        self.assertEqual((report["controls"], report["cases"]), (1, 1))
+
+
+class ValidationTests(unittest.TestCase):
+    def test_invalid_counts_and_existing_output_are_rejected(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "calibration.csv"
+            for flag in ("--repeats", "--draws"):
+                result = cli("validate.py", "--out", path, flag, 0)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("must be positive", result.stderr)
+                self.assertFalse(path.exists())
+            path.write_text("keep", encoding="utf-8")
+            result = cli("validate.py", "--out", path)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("already exists", result.stderr)
+            self.assertEqual(path.read_text(encoding="utf-8"), "keep")
+
+
+if __name__ == "__main__":
+    unittest.main()

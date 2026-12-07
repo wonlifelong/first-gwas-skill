@@ -9,26 +9,49 @@ from pathlib import Path
 import numpy as np
 
 
+MIN_INFORMATIVE_CARRIERS = 5
+MAX_PARTIAL_LEVERAGE = 0.2
+
+
 def fit(groups, dosage, trait):
     """Group-adjusted additive regression with an HC1 standard error."""
-    carriers = int(np.count_nonzero(dosage > 0))
+    raw_dosage = dosage
+    genotype_counts = [int(np.count_nonzero(dosage == value)) for value in (0, 1, 2)]
     dosage = dosage.copy()
     trait = trait.copy()
     levels = np.unique(groups)
     n = len(trait)
     alt = int(dosage.sum())
-    result = {"carriers": carriers, "n": n, "alt_count": alt, "ref_count": 2 * n - alt,
+    ref = 2 * n - alt
+    result = {"carriers": n - genotype_counts[0], "n": n, "alt_count": alt,
+              "ref_count": ref, "minor_allele_count": min(alt, ref),
+              "genotype_counts": genotype_counts, "informative_alt_carriers": 0,
+              "informative_ref_carriers": 0, "within_group_dosage_ss": None,
+              "max_partial_leverage": None,
               "beta": None, "se": None, "ci95": None, "p": None}
     if n <= len(levels) + 1:
         return dict(result, status="insufficient_n")
+    informative = np.zeros(n, dtype=bool)
     for level in levels:
         mask = groups == level
+        calls = dosage[mask]
+        informative[mask] = calls.min() != calls.max()
         dosage[mask] -= dosage[mask].mean()
         trait[mask] -= trait[mask].mean()
     information = dosage @ dosage
+    result["within_group_dosage_ss"] = float(information)
     if information <= 0:
         return dict(result, status="no_within_group_variation")
     beta = float(dosage @ trait / information)
+    alt_carriers = int(np.count_nonzero(informative & (raw_dosage > 0)))
+    ref_carriers = int(np.count_nonzero(informative & (raw_dosage < 2)))
+    leverage = float(np.max(dosage ** 2) / information)
+    result.update(beta=beta, informative_alt_carriers=alt_carriers,
+                  informative_ref_carriers=ref_carriers, max_partial_leverage=leverage)
+    if min(alt_carriers, ref_carriers) < MIN_INFORMATIVE_CARRIERS:
+        return dict(result, status="insufficient_allele_support")
+    if leverage > MAX_PARTIAL_LEVERAGE:
+        return dict(result, status="high_partial_leverage")
     residual = trait - beta * dosage
     score = dosage * residual
     se = math.sqrt(float(score @ score) * n / (n - len(levels) - 1)) / information
@@ -41,9 +64,20 @@ def fit(groups, dosage, trait):
 
 def audit(groups, outcome, dosage, draws, seed):
     valid = np.isfinite(outcome) & np.isfinite(dosage)
+    coverage = {}
+    for group in np.unique(groups):
+        members = groups == group
+        coverage[group] = {
+            "input_n": int(members.sum()),
+            "complete_n": int((members & valid).sum()),
+        }
+    missing_groups = [group for group, counts in coverage.items() if not counts["complete_n"]]
     groups, outcome, dosage = groups[valid], outcome[valid], dosage[valid]
     baseline = fit(groups, dosage, outcome)
     interaction = test_interaction(groups, dosage, outcome)
+    if missing_groups:
+        interaction.update(status="not_estimable", reason="groups_without_complete_samples",
+                           missing_groups=missing_groups, wald=None, df=None, p=None)
     comparisons = {}
     for group in sorted(set(groups)):
         keep = groups != group
@@ -58,9 +92,11 @@ def audit(groups, outcome, dosage, draws, seed):
             "left_out": fit(groups[keep], dosage[keep], outcome[keep]),
             "random_effect_range": np.quantile(betas, [0.025, 0.975]).tolist() if betas else None,
             "random_estimable": len(betas),
+            "random_supported_fraction": len(betas) / draws,
             "random_runs": random_runs,
         }
-    return {"full": baseline, "groups": comparisons, "interaction": interaction}
+    return {"full": baseline, "group_coverage": coverage,
+            "groups": comparisons, "interaction": interaction}
 
 
 def chi_square_sf(statistic, df):
@@ -145,7 +181,7 @@ def simulate(path):
     dosage[~active, 1] = 0
     trait = (0.42 * dosage[:, 0] + 0.65 * dosage[:, 1] +
              0.85 * active * dosage[:, 2] + rng.normal(size=len(groups)))
-    with path.open("w", newline="", encoding="utf-8") as stream:
+    with path.open("x", newline="", encoding="utf-8") as stream:
         writer = csv.writer(stream)
         writer.writerow(["sample_id", "group", "trait", "precision", "allele_loss", "effect_shift"])
         for index, (group, value, counts) in enumerate(zip(groups, trait, dosage), 1):
@@ -164,15 +200,29 @@ def main():
     if args.draws < 1 or args.seed < 0:
         parser.error("draws must be positive and seed must be nonnegative")
     try:
+        source_path = args.input or args.simulate
+        if args.out.resolve() == source_path.resolve():
+            raise ValueError("Input CSV and output JSON must use different paths")
+        if args.out.exists() or args.out.is_symlink():
+            raise FileExistsError(f"Output path already exists: {args.out}")
         if args.simulate:
             simulate(args.simulate)
-        groups, outcome, loci = read_input(args.input or args.simulate)
+        groups, outcome, loci = read_input(source_path)
         results = {name: audit(groups, outcome, dosage, args.draws, args.seed)
                    for name, dosage in loci.items()}
         adjust_interactions(results)
-        args.out.write_text(json.dumps({"draws": args.draws, "seed": args.seed,
-                                        "loci": results}, indent=2, allow_nan=False) + "\n",
-                            encoding="utf-8")
+        report = json.dumps({"draws": args.draws, "seed": args.seed,
+                             "inference_screen": {
+                                 "min_informative_carriers_per_allele": MIN_INFORMATIVE_CARRIERS,
+                                 "max_partial_leverage": MAX_PARTIAL_LEVERAGE,
+                             },
+                             "random_effect_range_definition": (
+                                 "Empirical 2.5th and 97.5th percentiles of supported fits "
+                                 "after dropping equally many random individuals."
+                             ),
+                             "loci": results}, indent=2, allow_nan=False)
+        with args.out.open("x", encoding="utf-8") as stream:
+            stream.write(report + "\n")
     except (ValueError, OSError, csv.Error) as error:
         parser.exit(1, f"Error: {error}\n")
 

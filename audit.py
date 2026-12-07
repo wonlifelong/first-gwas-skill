@@ -7,28 +7,39 @@ from pathlib import Path
 import re
 
 from diagnose import RULES
-from gwas import inspect
+from gwas import DEFAULT_THRESHOLD, association_header, inspect
 
 
 def sample_table(path, fields):
     rows = {}
     with Path(path).open(encoding="utf-8-sig") as stream:
-        header = stream.readline().split()
+        first = stream.readline()
+        tabular = "\t" in first
+        header = [field.strip() for field in first.rstrip("\r\n").split("\t")] if tabular else first.split()
         header = [field.lstrip("#") for field in header]
         if len(header) != len(set(header)):
             raise ValueError(f"{path}: duplicate column names")
         indices = [header.index(field) for field in ["FID", "IID", *fields]]
         for line_no, line in enumerate(stream, 2):
-            parts = line.split()
-            if not parts:
+            if not line.strip():
                 continue
+            parts = [field.strip() for field in line.rstrip("\r\n").split("\t")] if tabular else line.split()
             if len(parts) != len(header):
                 raise ValueError(f"{path}:{line_no}: invalid column count")
             fid, iid, *values = (parts[index] for index in indices)
+            if not fid or not iid:
+                raise ValueError(f"{path}:{line_no}: empty FID/IID")
             if (fid, iid) in rows:
                 raise ValueError(f"{path}:{line_no}: duplicate FID/IID")
             rows[fid, iid] = values
     return rows
+
+
+def numeric_value(token):
+    if token.upper() in {"", "NA", "NAN", "."}:
+        return None
+    value = float(token)
+    return None if value == -9 else value
 
 
 def inputs(args):
@@ -39,10 +50,9 @@ def inputs(args):
     matched = ids.intersection(phenotypes)
     eligible = set()
     for key in matched:
-        token = phenotypes[key][0]
-        if token.upper() in {"NA", "NAN", ".", "-9"} or (args.model == "logistic" and token == "0"):
+        value = numeric_value(phenotypes[key][0])
+        if value is None or (args.model == "logistic" and value == 0):
             continue
-        value = float(token)
         if not math.isfinite(value) or (args.model == "logistic" and value not in (1, 2)):
             raise ValueError("Invalid phenotype value for selected model")
         eligible.add(key)
@@ -52,8 +62,8 @@ def inputs(args):
     if args.covar:
         covars = sample_table(args.covar, args.covar_cols)
         eligible = {key for key in eligible.intersection(covars)
-                    if all(value.upper() not in {"NA", "NAN", ".", "-9"} and
-                           math.isfinite(float(value)) for value in covars[key])}
+                    if all(value is not None and math.isfinite(value)
+                           for value in map(numeric_value, covars[key]))}
     report["complete_samples"] = len(eligible)
     values = Counter(float(phenotypes[key][0]) for key in eligible)
     if args.model == "logistic":
@@ -88,7 +98,7 @@ def results(args):
     total = valid = hits = 0
     best = None
     with args.file.open(encoding="utf-8-sig") as stream:
-        header = stream.readline().split()
+        header = association_header(stream)
         test, p = header.index("TEST"), header.index("P")
         for number, line in enumerate(stream, 2):
             row = line.split()
@@ -109,8 +119,11 @@ def results(args):
             if best is None or value < best["P"]:
                 best = dict(zip(header, row))
                 best["P"] = value
-    return dict(add_tests=total, valid_tests=valid, missing_tests=total-valid,
-                threshold=args.threshold, significant_rows=hits, top_hit=best)
+    report = dict(add_tests=total, valid_tests=valid, missing_tests=total-valid,
+                  threshold=args.threshold, significant_rows=hits if valid else None, top_hit=best)
+    if not valid:
+        report.update(status="error", error="No valid additive tests")
+    return report
 
 
 def main():
@@ -128,7 +141,7 @@ def main():
     log_parser.set_defaults(handler=logs)
     result_parser = commands.add_parser("results")
     result_parser.add_argument("file", type=Path)
-    result_parser.add_argument("--threshold", type=float, default=5e-8)
+    result_parser.add_argument("--threshold", type=float, default=DEFAULT_THRESHOLD)
     result_parser.set_defaults(handler=results)
     args = parser.parse_args()
     try:
@@ -136,11 +149,13 @@ def main():
             raise ValueError("--covar and --covar-cols must be supplied together")
         if args.command == "results" and not 0 < args.threshold <= 1:
             raise ValueError("--threshold must be in (0, 1]")
-        print(json.dumps(dict(status="success", **args.handler(args)), allow_nan=False))
+        report = {"status": "success", **args.handler(args)}
+        print(json.dumps(report, allow_nan=False))
     except (ValueError, OSError) as error:
         print(json.dumps(dict(status="error", error=str(error))))
         raise SystemExit(1)
+    return int(report["status"] == "error")
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())

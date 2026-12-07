@@ -49,7 +49,7 @@ def benchmark(repeats, draws, output):
                 hits[method] += target < low or target > high
         for name, count in zip(["individual", "whole_family"], hits):
             rows.append([shift, name, repeats, draws, count, count/repeats])
-    with output.open("w", newline="") as stream:
+    with output.open("x", newline="", encoding="utf-8") as stream:
         writer = csv.writer(stream)
         writer.writerow(["extra_group_effect","reference","simulations","draws","outside","rate"])
         writer.writerows(rows)
@@ -60,7 +60,14 @@ if __name__ == "__main__":
     parser.add_argument("--input", type=Path, default=Path("demo.csv"))
     parser.add_argument("--repeats", type=int, default=100)
     parser.add_argument("--draws", type=int, default=100)
-    parser.add_argument("--out", type=Path, default=Path("calibration.csv"))
+    parser.add_argument("--out", type=Path, default=Path("calibration-new.csv"))
     args = parser.parse_args()
-    check_baseline(args.input)
-    benchmark(args.repeats, args.draws, args.out)
+    if args.repeats < 1 or args.draws < 1:
+        parser.error("--repeats and --draws must be positive")
+    try:
+        if args.out.exists() or args.out.is_symlink():
+            raise FileExistsError(f"Output path already exists: {args.out}")
+        check_baseline(args.input)
+        benchmark(args.repeats, args.draws, args.out)
+    except (ValueError, OSError, AssertionError) as error:
+        parser.exit(1, f"Error: {error}\n")

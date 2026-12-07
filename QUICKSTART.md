@@ -28,6 +28,8 @@ python3 audit.py inputs --bfile raw01 --pheno traits.tsv --trait height --model 
 
 PLINK 默认按人类染色体规则识别编号。做植物 GWAS 时，先核对染色体命名和数目，按物种调整 --chr-set，必要时规范化非数字染色体名称。多倍体、家系或严重不平衡的设计需要另选合适的方法。
 
+预检会把 TSV 中空白的表型或协变量单元格计为缺失，也会识别 `-9.0` 等与 `-9` 数值相同的写法。交给下面的 PLINK 命令前，按示例把缺失表型统一填为 `-9`。
+
 ## 3. 做基础质控和 PCA
 
 ~~~bash
@@ -61,5 +63,7 @@ VCF 导入后如果没有另填性别，PLINK 会将其记为未知。这里用 
 ~~~bash
 python3 audit.py logs height01.log > error01.json
 ~~~
+
+如果结果审查显示 `No valid additive tests`，先查看对应的 PLINK 日志并核对参与分析的人数。只有 `valid_tests` 大于零时，`significant_rows` 为零才表示有效检验里没有低于阈值的结果。
 
 参考 [PLINK 1.9 文档](https://www.cog-genomics.org/plink/1.9/) · [Marees GWAS 教程](https://github.com/MareesAT/GWA_tutorial)

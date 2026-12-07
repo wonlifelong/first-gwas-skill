@@ -1,14 +1,15 @@
 """Small PLINK 1.9 GWAS driver. Python 3.8+; no third-party modules."""
 import argparse
 import json
-import csv
+import heapq
 import re
 from collections import deque
-import math
 import shutil
 import subprocess
 import sys
 from pathlib import Path
+
+DEFAULT_THRESHOLD = 5e-8
 
 
 def inspect(prefix):
@@ -33,6 +34,46 @@ def inspect(prefix):
     return len(ids), variants
 
 
+def association_header(stream):
+    header = stream.readline().split()
+    if len(header) != len(set(header)):
+        raise ValueError("Duplicate association column names")
+    if not {"TEST", "P"}.issubset(header):
+        raise ValueError("Association table needs TEST and P columns")
+    return header
+
+
+def summarize_association(path, threshold):
+    hits = 0
+    with path.open(encoding="utf-8-sig") as stream:
+        header = association_header(stream)
+        test, p = header.index("TEST"), header.index("P")
+
+        def additive_rows():
+            nonlocal hits
+            for number, line in enumerate(stream, 2):
+                row = line.split()
+                if not row:
+                    continue
+                if len(row) != len(header):
+                    raise ValueError(f"Invalid association row at line {number}")
+                if row[test] != "ADD" or row[p].upper() in {"NA", "NAN", "."}:
+                    continue
+                try:
+                    value = float(row[p])
+                except ValueError:
+                    raise ValueError(f"Invalid P value at line {number}") from None
+                if not 0 <= value <= 1:
+                    raise ValueError(f"Invalid P value at line {number}")
+                hits += value < threshold
+                yield value, row
+
+        ranked = [row for _, row in heapq.nsmallest(20, additive_rows(), key=lambda item: item[0])]
+    if not ranked:
+        raise ValueError("No valid additive tests; inspect phenotype and association.log")
+    return header, ranked, hits
+
+
 def main(report):
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--plink", default="plink", help="PLINK 1.9 executable")
@@ -43,6 +84,8 @@ def main(report):
         s.add_argument("--out", required=True, type=Path, help="New output directory")
         s.add_argument("--model", choices=["linear", "logistic"], default="logistic")
         s.add_argument("--pcs", type=int, default=10)
+        s.add_argument("--threshold", type=float, default=DEFAULT_THRESHOLD,
+                       help="Count additive tests with P below this value (default: %(default)g)")
         if name == "run":
             s.add_argument("--bfile", required=True, help="BED/BIM/FAM prefix; phenotype in FAM column 6")
     a = p.parse_args([x for x in sys.argv[1:] if x != "--json"])
@@ -51,6 +94,9 @@ def main(report):
         return
     if a.pcs < 1:
         raise ValueError("--pcs must be positive")
+    if not 0 < a.threshold <= 1:
+        raise ValueError("--threshold must be in (0, 1]")
+    report["threshold"] = a.threshold
     exe = a.plink if Path(a.plink).is_file() else shutil.which(a.plink)
     if not exe:
         raise ValueError("PLINK 1.9 missing; supply --plink PATH before the subcommand")
@@ -131,25 +177,9 @@ def main(report):
     if match:
         report["lambda_gc"] = float(match.group(1).rstrip("."))
     result = a.out/("association.assoc."+a.model)
-    import heapq
-    with result.open() as f:
-        header = f.readline().split()
-        pi, test = header.index("P"), header.index("TEST")
-        rows = (line.split() for line in f)
-        ranked = heapq.nsmallest(20, (r for r in rows if r[test]=="ADD" and
-                                 r[pi]!="NA" and math.isfinite(float(r[pi]))),
-                                 key=lambda r: float(r[pi]))
-    if not ranked:
-        raise ValueError("No valid additive tests; inspect phenotype and association.log")
+    header, ranked, hits = summarize_association(result, a.threshold)
     (a.out/"top20.tsv").write_text("\n".join("\t".join(r) for r in [header,*ranked])+"\n")
     report["top_hit"] = dict(zip(header, ranked[0]))
-    with result.open() as f:
-        next(f)
-        hits = 0
-        for line in f:
-            row = line.split()
-            if row[test] == "ADD" and row[pi] != "NA" and float(row[pi]) < 5e-8:
-                hits += 1
     report["genome_wide_sig_hits"] = hits
     for key,file in (("top20","top20.tsv"),("counts","counts.tsv"),("association",result.name)):
         report["artifacts"][key] = str((a.out/file).resolve())

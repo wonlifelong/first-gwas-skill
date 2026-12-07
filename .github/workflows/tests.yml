@@ -1,0 +1,41 @@
+name: GWAS tests
+
+on: [push, pull_request]
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install dependencies
+        run: |
+          python -m pip install numpy
+          sudo apt-get update
+          sudo apt-get install -y plink1.9
+      - name: Run regression tests
+        run: python -m unittest discover -s tests -v
+      - name: Run PLINK demos
+        run: |
+          for model in linear logistic; do
+            python gwas.py --plink plink1.9 demo --model "$model" \
+              --out "$RUNNER_TEMP/gwas-$model" --threshold 0.01 --json > "$RUNNER_TEMP/$model.json"
+            python audit.py results "$RUNNER_TEMP/gwas-$model/association.assoc.$model" \
+              --threshold 0.01 > "$RUNNER_TEMP/$model-audit.json"
+            python - "$RUNNER_TEMP/$model.json" "$RUNNER_TEMP/$model-audit.json" <<'PY'
+          import json
+          import sys
+          from pathlib import Path
+
+          run, audit = [json.loads(Path(path).read_text()) for path in sys.argv[1:]]
+          assert run["status"] == audit["status"] == "success"
+          assert run["threshold"] == audit["threshold"] == 0.01
+          assert run["genome_wide_sig_hits"] == audit["significant_rows"] > 0
+          PY
+          done

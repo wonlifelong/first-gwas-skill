@@ -52,18 +52,26 @@ PLINK 1.9 可从 [官方下载页](https://www.cog-genomics.org/plink/1.9/) 选�
 - PLINK 1.9 提供基因型转换、质控、PCA 和回归计算。本项目的 Python 脚本调用用户自行安装的 PLINK，并整理输入、日志和结果。 [PLINK 1.9 文档](https://www.cog-genomics.org/plink/1.9/)
 - firstsun-dev 的 Book Distiller 提供了把教程提炼成可复用 Skill 的方法。 [Book Distiller](https://github.com/firstsun-dev/skills/tree/main/custom/basic/book-distiller)
 
-已在 Windows 上用模拟 VCF 和 PLINK 1.9 跑通线性回归与逻辑回归。Linux 和 Slurm 尚未端到端实测。## 候选位点群体敏感性复查
+已在 Windows 上用模拟 VCF 和 PLINK 1.9 跑通线性回归与逻辑回归。Linux 和 Slurm 尚未端到端实测。
+
+## 候选位点群体敏感性复查
 
 在仓库根目录运行以下命令，需要 Python 3 和 NumPy。
 
     python stress.py --input maize.csv --draws 100 --out maize-results.json
-    python validate.py --input maize.csv --repeats 100 --draws 100 --out calibration.csv
+    python validate.py --input maize.csv --repeats 100 --draws 100 --out calibration-new.csv
 
-输入 CSV 包含 sample_id、group、trait 和每个候选标记的 0/1/2 剂量。每行一个独立材料，性状为连续数值。每次分析按位点筛选非缺失材料。结果含各组样本数、携带人数、等位基因数、组固定效应模型的效应与 HC1 标准误，以及等量随机剔除的效应分布。validate.py 用完整设计矩阵核对相同模型的基线，并比较有无预设组别效应差异时，整家系与逐材料删样的超界频率。整家系参照目前仅用于模拟基准。
+输入 CSV 包含 sample_id、group、trait 和每个候选标记的 0/1/2 剂量。每行一个独立材料，性状为连续数值。每次分析按位点筛选非缺失材料。
+
+全样本、各组、删组和随机删样的拟合都报告 0/1/2 基因型计数、次要等位基因数、组内剂量变异和最大剂量偏杠杆值。只有在剂量存在组内变异的材料中，两种等位基因各至少有 5 名携带者，且单个材料贡献的组内剂量平方和比例不超过 20% 时，才继续计算 HC1 标准误、近似置信区间和 P 值。触发筛查时保留可估计的描述性斜率，并报告原因。任一组无法提供推断时，所有组的交互检验也会跳过。这两条阈值是启发式筛查，不能保证通过筛查的检验达到名义错误率。
+
+`random_effect_range` 是随机删去相同人数后，通过推断筛查的拟合中斜率的第 2.5 和第 97.5 百分位。`random_supported_fraction` 给出这类抽样占全部抽样的比例。删组后的斜率越界只说明它在该随机删样参照下的位置，结果也可能受携带者减少或亲缘结构影响。这个范围不能当作置信区间、假阳性判定阈值或独立验证结果。validate.py 核对基线公式，并以模拟比较逐材料和整家系删除的越界频率。实际 CSV 分析按材料随机删除，整家系删除目前只在模拟里使用。
 
 玉米案例使用 GAPIT 的 mdp_traits.txt 与 mdp_genotype_test.hmp.txt（https://zzlab.net/GAPIT/data/）。选择有穗位高记录的材料，按文件顺序取 1 号染色体上前三个通过缺失率与变异度筛选的双等位标记，用其他染色体的标记计算 PC1 并按三分位数分组。这是人为定义的遗传梯度分组。第二个列出等位基因为计数等位基因。重建输入可运行：
 
     python maize_example.py mdp_traits.txt mdp_genotype_test.hmp.txt maize.csv
+
+结果的 `group_coverage` 按位点记录各组原始样本数 `input_n` 和性状、剂量均有效的样本数 `complete_n`。有整组缺失时，基线仍使用有效材料估计，所有原始组别之间的交互检验会报告 `not_estimable`，并列出缺失组。模拟 CSV 和结果 JSON 均须使用新文件名。
 
 当前基线仅涵盖群体固定效应模型。输入 GWAS 如果另含协变量或亲缘矩阵，需要另行对齐模型。示例不作显著位点发现或独立复现声明。
 
