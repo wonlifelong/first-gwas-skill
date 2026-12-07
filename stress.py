@@ -143,7 +143,7 @@ def adjust_interactions(results):
         test["p_holm"] = last
 
 
-def read_input(path):
+def read_input(path, min_groups=2):
     with path.open(newline="", encoding="utf-8-sig") as stream:
         table = csv.DictReader(stream)
         required = {"sample_id", "group", "trait"}
@@ -168,8 +168,8 @@ def read_input(path):
         if not np.isin(values[np.isfinite(values)], [0, 1, 2]).all():
             raise ValueError(f"{locus} needs allele counts 0, 1, 2 or missing")
     groups = np.array([row["group"] for row in rows], dtype=str)
-    if len(set(groups)) < 2:
-        raise ValueError("At least two groups are needed")
+    if len(set(groups)) < min_groups:
+        raise ValueError(f"At least {min_groups} groups are needed")
     return groups, columns.pop("trait"), columns
 
 

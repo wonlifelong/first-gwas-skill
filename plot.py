@@ -1,0 +1,222 @@
+"""Plot PLINK 1.9 results and candidate SNP data. Requires NumPy and Matplotlib."""
+import argparse
+import csv
+import json
+import math
+from pathlib import Path
+
+import matplotlib
+matplotlib.use("Agg")
+import matplotlib.pyplot as plt
+import numpy as np
+
+from gwas import association_header
+from stress import read_input
+
+
+def association(path):
+    rows = []
+    skipped = 0
+    with path.open(encoding="utf-8-sig") as stream:
+        header = association_header(stream)
+        if not {"CHR", "BP", "SNP"}.issubset(header):
+            raise ValueError("Association table needs CHR, BP, SNP, TEST and P")
+        for number, line in enumerate(stream, 2):
+            fields = line.split()
+            if not fields:
+                continue
+            if len(fields) != len(header):
+                raise ValueError(f"Invalid association row at line {number}")
+            row = dict(zip(header, fields))
+            if row["TEST"] != "ADD":
+                continue
+            if row["P"].upper() in {"NA", "NAN", "."}:
+                skipped += 1
+                continue
+            p = float(row["P"])
+            bp = int(row["BP"])
+            if not 0 <= p <= 1 or bp < 0:
+                raise ValueError(f"Invalid P or BP at line {number}")
+            rows.append((row["CHR"], bp, p))
+    if not rows:
+        raise ValueError("No valid additive tests to plot")
+    return rows, skipped
+
+
+def association_plot(args):
+    rows, skipped = association(args.input)
+    p = np.array([row[2] for row in rows])
+    zero_count = int((p == 0).sum())
+    observed = -np.log10(np.maximum(p, np.nextafter(0., 1.)))
+    fig, ax = plt.subplots(figsize=(10, 5), layout="constrained")
+    if args.kind == "qq":
+        expected = -np.log10((np.arange(len(p)) + .5) / len(p))
+        ax.scatter(expected, np.sort(observed)[::-1], s=12, color="#11766e")
+        limit = max(expected.max(), observed.max())
+        ax.plot([0, limit], [0, limit], color="#666666", linestyle="--")
+        ax.set(xlabel="Expected -log10(P)", ylabel="Observed -log10(P)")
+    else:
+        chromosomes = sorted(set(row[0] for row in rows),
+                             key=lambda value: (0, int(value)) if value.isdigit() else (1, value))
+        offset = 0
+        ticks = []
+        for index, chrom in enumerate(chromosomes):
+            selected = np.array([row[0] == chrom for row in rows])
+            bp = np.array([row[1] for row in rows])[selected]
+            ax.scatter(bp + offset, observed[selected], s=10,
+                       color=["#35698f", "#11766e"][index % 2], rasterized=True)
+            ticks.append(offset + (bp.min() + bp.max()) / 2)
+            offset += max(int(bp.max()), 1) * 1.04
+        ax.set_xticks(ticks, chromosomes, rotation=45)
+        ax.set(xlabel="Chromosome", ylabel="-log10(P)")
+        ax.axhline(-math.log10(args.threshold), color="#9b3b39", linestyle="--",
+                   label=f"P = {args.threshold:g}")
+        ax.legend()
+    ax.set_title(args.title or args.kind.upper())
+    fig.supxlabel(f"{len(rows):,} valid ADD tests; {skipped:,} missing P values; "
+                  f"{zero_count} zero P values capped at the floating-point limit", fontsize=9)
+    return fig
+
+
+def pca_plot(args):
+    samples, coordinates = [], []
+    seen = set()
+    with args.input.open(encoding="utf-8-sig") as stream:
+        lines = [line.split() for line in stream if line.strip()]
+    if not lines:
+        raise ValueError("Empty eigenvector file")
+    header = lines[0][0].lstrip("#") == "FID"
+    width = len(lines[0])
+    for row in lines[int(header):]:
+        if len(row) != width or width < max(args.x_pc, args.y_pc) + 2:
+            raise ValueError("Inconsistent eigenvector columns or unavailable PC")
+        key = tuple(row[:2])
+        if key in seen:
+            raise ValueError(f"Duplicate FID/IID: {key}")
+        seen.add(key)
+        samples.append(key)
+        coordinates.append([float(row[args.x_pc + 1]), float(row[args.y_pc + 1])])
+    xy = np.array(coordinates)
+    if not len(xy) or not np.isfinite(xy).all():
+        raise ValueError("No finite PCA coordinates")
+    groups = ["All samples"] * len(samples)
+    if args.groups:
+        from audit import sample_table
+        table = sample_table(args.groups, ["group"])
+        if any(key not in table or not table[key][0] for key in samples):
+            raise ValueError("Group table must contain a nonempty group for every PCA sample")
+        groups = [table[key][0] for key in samples]
+    fig, ax = plt.subplots(figsize=(7, 5), layout="constrained")
+    for group in sorted(set(groups)):
+        mask = np.array(groups) == group
+        ax.scatter(xy[mask, 0], xy[mask, 1], s=22, alpha=.8, label=f"{group} (n={mask.sum()})")
+    ax.set(xlabel=f"PC{args.x_pc}", ylabel=f"PC{args.y_pc}", title=args.title or "Sample structure")
+    ax.legend(fontsize=9, loc="upper left", bbox_to_anchor=(1, 1))
+    return fig
+
+
+def genotype_plot(args):
+    groups, trait, loci = read_input(args.input, min_groups=1)
+    if args.marker not in loci:
+        raise ValueError(f"Unknown marker: {args.marker}")
+    dosage = loci[args.marker]
+    valid = np.isfinite(trait) & np.isfinite(dosage)
+    if not valid.any():
+        raise ValueError("No complete genotype/trait pairs")
+    fig, ax = plt.subplots(figsize=(7, 5), layout="constrained")
+    counts = []
+    rng = np.random.default_rng(2026)
+    for dose in range(3):
+        mask = valid & (dosage == dose)
+        counts.append(int(mask.sum()))
+        if mask.any():
+            ax.boxplot([trait[mask]], positions=[dose], widths=.4, showfliers=False)
+    for group in sorted(set(groups[valid])):
+        mask = valid & (groups == group)
+        ax.scatter(dosage[mask] + rng.uniform(-.12, .12, mask.sum()), trait[mask],
+                   s=16, alpha=.65, label=group)
+    ax.set_xticks(range(3), [f"{dose}\nn={count}" for dose, count in enumerate(counts)])
+    ax.set(xlabel="Counted-allele dosage", ylabel=args.trait_label,
+           title=args.title or args.marker)
+    ax.legend(fontsize=9, loc="upper left", bbox_to_anchor=(1, 1))
+    fig.supxlabel("Raw complete-case trait values; boxes and points show unadjusted distributions.",
+                  fontsize=9)
+    return fig
+
+
+def sensitivity_plot(args):
+    with args.input.open(encoding="utf-8-sig") as stream:
+        report = json.load(stream)
+    if args.marker not in report["loci"]:
+        raise ValueError(f"Unknown marker: {args.marker}")
+    locus = report["loci"][args.marker]
+    comparisons = locus["groups"]
+    if not comparisons:
+        raise ValueError("No group-deletion results")
+    fig, ax = plt.subplots(figsize=(9, max(4.5, len(comparisons) * .6 + 2)), layout="constrained")
+    labels = []
+    for y, (group, item) in enumerate(comparisons.items()):
+        estimate = item["left_out"]
+        supported = item["random_estimable"]
+        labels.append(f"{group} (n={estimate['n']}; supported draws {supported}/{report['draws']})")
+        interval = item["random_effect_range"]
+        if interval is not None:
+            ax.plot(interval, [y, y], color="#35698f", linewidth=4)
+        if estimate["beta"] is not None:
+            ax.scatter(estimate["beta"], y, color="#11766e",
+                       marker="o" if estimate["status"] == "ok" else "x", zorder=3)
+        else:
+            ax.text(.98, y, "Not estimable", transform=ax.get_yaxis_transform(),
+                    ha="right", fontsize=9)
+    if locus["full"]["beta"] is not None:
+        ax.axvline(locus["full"]["beta"], color="#666666", linestyle="--", label="Full fit")
+        ax.legend(loc="upper left", bbox_to_anchor=(1, 1))
+    ax.set_yticks(range(len(labels)), labels)
+    ax.invert_yaxis()
+    ax.set(xlabel=f"Effect on {args.trait_label} per counted allele",
+           ylabel="Omitted group", title=args.title or args.marker)
+    fig.supxlabel("Bars: empirical random-deletion range (2.5th–97.5th percentiles).\n"
+                  "Dot: supported fit; cross: descriptive slope with inference suppressed.", fontsize=9)
+    return fig
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    commands = parser.add_subparsers(dest="kind", required=True)
+    for kind in ("manhattan", "qq", "pca", "genotype", "sensitivity"):
+        command = commands.add_parser(kind)
+        command.add_argument("--input", type=Path, required=True)
+        command.add_argument("--out", type=Path, required=True, help="New PNG, PDF or SVG file")
+        command.add_argument("--title")
+        if kind == "manhattan":
+            command.add_argument("--threshold", type=float, required=True)
+        if kind == "pca":
+            command.add_argument("--groups", type=Path, help="Whitespace/TSV table with FID IID group")
+            command.add_argument("--x-pc", type=int, default=1)
+            command.add_argument("--y-pc", type=int, default=2)
+        if kind in ("genotype", "sensitivity"):
+            command.add_argument("--marker", required=True)
+            command.add_argument("--trait-label", default="Trait")
+    args = parser.parse_args()
+    try:
+        if args.out.suffix.lower() not in {".png", ".pdf", ".svg"}:
+            raise ValueError("Output extension must be PNG, PDF or SVG")
+        if args.out.exists():
+            raise ValueError("Output already exists; choose a new filename")
+        if args.kind == "manhattan" and not 0 < args.threshold <= 1:
+            raise ValueError("Threshold must be in (0, 1]")
+        if args.kind == "pca" and (min(args.x_pc, args.y_pc) < 1 or args.x_pc == args.y_pc):
+            raise ValueError("Choose two distinct positive PC numbers")
+        handlers = {"manhattan": association_plot, "qq": association_plot,
+                    "pca": pca_plot, "genotype": genotype_plot, "sensitivity": sensitivity_plot}
+        fig = handlers[args.kind](args)
+        args.out.parent.mkdir(parents=True, exist_ok=True)
+        with args.out.open("xb") as stream:
+            fig.savefig(stream, format=args.out.suffix[1:].lower(), dpi=180)
+        plt.close(fig)
+    except (ValueError, OSError, KeyError, TypeError) as error:
+        parser.exit(1, f"Error: {error}\n")
+
+
+if __name__ == "__main__":
+    main()

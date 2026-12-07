@@ -23,7 +23,7 @@ The input, log, and result audits require Python 3.8+ and can inspect an existin
 ```bash
 python3 "$dest/diagnose.py" /path/to/association.log
 python3 "$dest/audit.py" logs /path/to/association.log /path/to/slurm.out
-python3 "$dest/gwas.py" demo --model linear --out first-demo --json > report.json
+python3 "$dest/gwas.py" demo --model linear --threshold 0.01 --out first-demo --json > report.json
 ```
 
 Use `--plink /path/to/plink` before the subcommand if the executable is outside your PATH. Each run needs a new output directory. The JSON report records status and output paths; `counts.tsv` records sample and variant counts by stage.
@@ -31,6 +31,48 @@ Use `--plink /path/to/plink` before the subcommand if the executable is outside 
 For a real cohort, use `run --bfile PREFIX --model linear` for a quantitative phenotype, or `--model logistic` for a case–control phenotype. The automated runner takes its phenotype from the sixth FAM column. The quick start documents the route with a separate phenotype table. Use unique variant IDs before running LD pruning. Input audits report unmatched samples, unusable phenotypes, and, when supplied, rank or sample-count problems in the complete-case covariate matrix.
 
 The automated runner uses PCA-adjusted regression and human-style autosome and HWE filters. For plant panels, review the chromosome definitions and filtering rules before using the manual workflow. A panel with related lines may need a kinship-aware model. The workflow counts additive test rows below the selected threshold; linked markers can contribute several rows for the same region. Windows smoke tests and GitHub Actions Linux demos have run for both models. Slurm has yet to be tested end to end.
+
+## Plot your results
+
+Install NumPy and Matplotlib with `python -m pip install numpy matplotlib`.
+The plotting commands run locally and accept PNG, PDF, or SVG output filenames.
+Choose a fresh output filename for each plot. Parent directories are created automatically.
+
+| Command | Input | Display |
+| --- | --- | --- |
+| `manhattan` | PLINK 1.9 additive association results | Genomic position against -log10(P), with an explicit threshold |
+| `qq` | The same association results | Observed against expected -log10(P) |
+| `pca` | PLINK eigenvectors, with or without a header | Two principal components, optionally colored by group |
+| `genotype` | Candidate SNP CSV | Raw trait boxplots and points for dosages 0, 1, and 2, with complete-case counts |
+| `sensitivity` | JSON from `stress.py` | Full and deleted-group slopes plus random-deletion ranges |
+
+```bash
+python plot.py manhattan --input first-demo/association.assoc.linear --threshold 0.01 --out figures/manhattan.png
+python plot.py qq --input first-demo/association.assoc.linear --out figures/qq.png
+python plot.py pca --input first-demo/structure.eigenvec --out figures/pca.png
+python plot.py genotype --input maize.csv --marker PZB00859.1 --trait-label "Ear height" --out figures/genotype.png
+python stress.py --input maize.csv --draws 1000 --out maize-plot-results.json
+python plot.py sensitivity --input maize-plot-results.json --marker PZB00859.1 --trait-label "Ear height" --out figures/sensitivity.png
+```
+
+The demo threshold above matches the example use of 0.01; set `--threshold` to the
+threshold used in your actual analysis. Both association plots use valid `ADD`
+rows and report missing P counts. Zero P values are plotted at the smallest
+positive floating-point value and counted in the caption. This display cap
+does not recover the original P value.
+
+PCA supports `--x-pc 1 --y-pc 2` and an optional `--groups groups.tsv` table
+with `FID IID group` columns. Matching uses both IDs and requires a group for
+every plotted sample. Axes identify PC numbers; explained-variance percentages
+require additional eigenvalue information.
+
+Candidate CSV columns follow the sensitivity format below. For a single group,
+use one consistent group label with the genotype command. Trait plots show raw
+distributions; adjusted effect estimates come from the analysis model. Sensitivity
+plots show crosses for descriptive slopes with inference suppressed and explicitly
+label unestimable groups. The horizontal ranges summarize random deletions.
+They do not provide confidence intervals or a calibrated false-positive test.
+Use `--title` and `--trait-label` to supply the study's labels and units.
 
 ## Candidate SNP sensitivity analysis
 

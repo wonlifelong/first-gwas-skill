@@ -1,0 +1,80 @@
+import json
+from pathlib import Path
+import tempfile
+import unittest
+from types import SimpleNamespace
+
+import matplotlib.pyplot as plt
+import numpy as np
+
+from plot import association_plot, pca_plot, genotype_plot, sensitivity_plot
+from test_regressions import cli
+
+
+class PlotTests(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.addCleanup(plt.close, "all")
+        self.root = Path(directory.name)
+        self.input = self.root / "input.txt"
+
+    def test_association_filters_covariates_and_missing_and_plots_zero(self):
+        self.input.write_text("CHR SNP BP TEST P\n1 a 10 ADD .01\n"
+                              "1 b 20 ADD NA\n2 c 30 ADD 0\n1 d 10 COV1 .001\n")
+        for kind in ("manhattan", "qq"):
+            args = SimpleNamespace(input=self.input, kind=kind, threshold=.05, title=None)
+            fig = association_plot(args)
+            self.assertIn("2 valid ADD tests; 1 missing P values; 1 zero", fig.texts[0].get_text())
+            self.assertTrue(all(np.isfinite(c.get_offsets()).all()
+                                for c in fig.axes[0].collections))
+
+    def test_pca_groups_are_joined_by_ids(self):
+        self.input.write_text("#FID IID PC1 PC2\na 1 1 2\nb 2 3 4\n")
+        groups = self.root / "groups.tsv"
+        groups.write_text("FID IID group\nb 2 South\na 1 North\n")
+        args = SimpleNamespace(input=self.input, groups=groups, x_pc=1, y_pc=2, title=None)
+        fig = pca_plot(args)
+        np.testing.assert_equal(fig.axes[0].collections[0].get_offsets(), [[1., 2.]])
+        groups.write_text("FID IID group\nb 2 South\n")
+        with self.assertRaisesRegex(ValueError, "every PCA sample"):
+            pca_plot(args)
+
+    def test_genotype_counts_use_complete_pairs(self):
+        self.input.write_text("sample_id,group,trait,snp\na,A,1,0\nb,A,2,1\n"
+                              "c,B,NA,2\nd,B,4,2\n")
+        args = SimpleNamespace(input=self.input, marker="snp", trait_label="Weight (g)", title=None)
+        fig = genotype_plot(args)
+        self.assertEqual([t.get_text() for t in fig.axes[0].get_xticklabels()],
+                         ["0\nn=1", "1\nn=1", "2\nn=1"])
+        self.input.write_text(self.input.read_text().replace(",B,", ",A,"))
+        self.assertEqual(len(genotype_plot(args).axes[0].collections), 1)
+
+    def test_sensitivity_preserves_unsupported_and_unestimable_groups(self):
+        locus = {"full": {"beta": 1}, "groups": {
+            "A": {"left_out": {"beta": 2, "status": "insufficient_allele_support", "n": 10},
+                  "random_estimable": 2, "random_effect_range": [0, 3]},
+            "B": {"left_out": {"beta": None, "status": "insufficient_n", "n": 0},
+                  "random_estimable": 0, "random_effect_range": None}}}
+        self.input.write_text(json.dumps({"draws": 4, "loci": {"snp": locus}}))
+        fig = sensitivity_plot(SimpleNamespace(input=self.input, marker="snp",
+                                               trait_label="Weight (g)", title=None))
+        self.assertIn("supported draws 2/4", fig.axes[0].get_yticklabels()[0].get_text())
+        self.assertIn("Not estimable", [t.get_text() for t in fig.axes[0].texts])
+
+    def test_cli_exports_and_does_not_replace_existing_file(self):
+        self.input.write_text("1 1 .1 .2\n2 2 .2 .3\n")
+        for extension in ("png", "pdf", "svg"):
+            output = self.root / f"pca.{extension}"
+            args = ("pca", "--input", self.input, "--out", output)
+            result = cli("plot.py", *args)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            content = output.read_bytes()
+            self.assertGreater(len(content), 100)
+            result = cli("plot.py", *args)
+            self.assertEqual(result.returncode, 1)
+            self.assertEqual(output.read_bytes(), content)
+
+
+if __name__ == "__main__":
+    unittest.main()

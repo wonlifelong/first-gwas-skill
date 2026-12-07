@@ -16,7 +16,7 @@ jobs:
           python-version: "3.12"
       - name: Install dependencies
         run: |
-          python -m pip install numpy
+          python -m pip install numpy matplotlib
           sudo apt-get update
           sudo apt-get install -y plink1.9
       - name: Run regression tests
@@ -39,3 +39,11 @@ jobs:
           assert run["genome_wide_sig_hits"] == audit["significant_rows"] > 0
           PY
           done
+      - name: Plot actual demo outputs
+        run: |
+          python plot.py manhattan --input "$RUNNER_TEMP/gwas-linear/association.assoc.linear" --threshold 0.01 --out "$RUNNER_TEMP/manhattan.png"
+          python plot.py qq --input "$RUNNER_TEMP/gwas-linear/association.assoc.linear" --out "$RUNNER_TEMP/qq.png"
+          python plot.py pca --input "$RUNNER_TEMP/gwas-linear/structure.eigenvec" --out "$RUNNER_TEMP/pca.png"
+          python stress.py --input maize.csv --draws 100 --out "$RUNNER_TEMP/maize.json"
+          python plot.py genotype --input maize.csv --marker PZB00859.1 --trait-label "Ear height" --out "$RUNNER_TEMP/genotype.png"
+          python plot.py sensitivity --input "$RUNNER_TEMP/maize.json" --marker PZB00859.1 --trait-label "Ear height" --out "$RUNNER_TEMP/sensitivity.png"
