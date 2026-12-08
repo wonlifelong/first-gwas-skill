@@ -12,6 +12,8 @@ from unittest.mock import patch
 
 import matplotlib.pyplot as plt
 import numpy as np
+import annotate
+import audit
 import cluster
 import gwas
 import phenotype
@@ -25,6 +27,24 @@ class BoundaryBugTests(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name)
         self.addCleanup(plt.close, 'all')
+
+    def test_covariate_rank_is_invariant_to_offset_and_scale(self):
+        for offset, scale in ((0., 1.), (1e12, 1.), (0., 1e-200), (0., 1e200)):
+            with self.subTest(offset=offset, scale=scale):
+                rows = [[offset+scale*i, offset+scale*i*i,
+                         offset+scale*(i+i*i), 5.] for i in range(8)]
+                self.assertEqual(audit.dependent_covariates(['x', 'y', 'sum', 'constant'], rows),
+                                 ['sum', 'constant'])
+
+    def test_gtf_gene_name_does_not_depend_on_feature_order(self):
+        path = self.root/'genes.gtf'
+        exon = '1\tx\texon\t10\t20\t.\t+\t.\tgene_id "g1";\n'
+        gene = '1\tx\tgene\t1\t30\t.\t+\t.\tgene_id "g1"; gene_name "ABC";\n'
+        for content in (exon+gene, gene+exon):
+            path.write_text(content)
+            row = annotate.read_genes(path)['1'][0]
+            self.assertEqual(row['gene_name'], 'ABC')
+            self.assertEqual((row['start'], row['end']), (1, 30))
 
     def test_distribution_moments_are_invariant_to_measurement_scale(self):
         for scale in (1., 1e-200, 1e200):

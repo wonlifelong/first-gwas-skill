@@ -46,15 +46,25 @@ def dependent_covariates(names, rows):
     basis = [[1 / math.sqrt(len(rows))] * len(rows)]
     dependent = []
     for name, column in zip(names, zip(*rows)):
-        scale = max(map(abs, column))
+        # Subtract an anchor before scaling: a large intercept must not erase
+        # measurable variation or change the dependence decision.
+        vector = [value - column[0] for value in column]
+        if not all(math.isfinite(value) for value in vector):
+            scale = max(map(abs, column))
+            vector = [value / scale - column[0] / scale for value in column]
+        scale = max(map(abs, vector))
         if scale == 0:
             dependent.append(name)
             continue
-        vector = [value / scale for value in column]
+        vector = [value / scale for value in vector]
+        mean = math.fsum(vector) / len(vector)
+        vector = [value - mean for value in vector]
         original_norm = math.sqrt(math.fsum(value * value for value in vector))
-        for direction in basis:
-            projection = math.fsum(x * y for x, y in zip(vector, direction))
-            vector = [x - projection * y for x, y in zip(vector, direction)]
+        # Reorthogonalize to reduce accumulated cancellation near dependencies.
+        for _ in range(2):
+            for direction in basis:
+                projection = math.fsum(x * y for x, y in zip(vector, direction))
+                vector = [x - projection * y for x, y in zip(vector, direction)]
         norm = math.sqrt(math.fsum(value * value for value in vector))
         if norm <= 1e-10 * original_norm:
             dependent.append(name)

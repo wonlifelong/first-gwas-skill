@@ -43,6 +43,8 @@ def read_genes(path):
             key = (chrom, identifier)
             if key in genes:
                 old = genes[key]
+                if old["gene_name"] == identifier and name != identifier:
+                    old["gene_name"] = name
                 if old["strand"] != strand:
                     raise ValueError(f"Conflicting strands for gene {identifier}")
                 old["start"], old["end"] = min(old["start"], start), max(old["end"], end)
