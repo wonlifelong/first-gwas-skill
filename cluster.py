@@ -1,5 +1,6 @@
 """Generate, but never submit, a POSIX Slurm job."""
 import math
+import posixpath
 import re
 import shlex
 from pathlib import Path, PurePosixPath
@@ -43,7 +44,9 @@ def generate_slurm(a):
     for value in (a.bfile, a.workdir, a.run_out, logdir):
         if not value.startswith("/") or any(c in value for c in "\r\n\0"):
             raise ValueError("Use absolute POSIX cluster paths without control characters")
-    if PurePosixPath(logdir) == PurePosixPath(a.run_out) or PurePosixPath(a.run_out) in PurePosixPath(logdir).parents:
+    normalized_log = PurePosixPath(posixpath.normpath(logdir))
+    normalized_out = PurePosixPath(posixpath.normpath(a.run_out))
+    if normalized_log == normalized_out or normalized_out in normalized_log.parents:
         raise ValueError("Log directory must be outside the new analysis directory")
     if a.out.suffix != ".sbatch":
         raise ValueError("Output must have .sbatch extension")
@@ -64,10 +67,15 @@ def generate_slurm(a):
     if a.partition:
         lines.append(f"#SBATCH --partition={a.partition}")
     lines += ["set -euo pipefail", "set -o noclobber", f"cd -- {shlex.quote(a.workdir)}",
-              f"log_dir={shlex.quote(logdir)}", 'mkdir -p -- "$log_dir"',
+              f"log_dir={shlex.quote(logdir)}", f"run_out={shlex.quote(a.run_out)}",
+              'resolved_log=$(realpath -m -- "$log_dir")',
+              'resolved_out=$(realpath -m -- "$run_out")',
+              'if [[ "$resolved_log" == "$resolved_out" || "$resolved_log" == "$resolved_out/"* ]]; then',
+              '  echo "Log directory must be outside the new analysis directory" >&2; exit 1',
+              'fi', 'mkdir -p -- "$log_dir"',
               'job_id=${SLURM_JOB_ID:-manual}',
               'exec >"$log_dir/$job_id.out" 2>"$log_dir/$job_id.err"',
-              f"bfile={shlex.quote(a.bfile)}", f"run_out={shlex.quote(a.run_out)}",
+              f"bfile={shlex.quote(a.bfile)}",
               'for ext in bed bim fam; do',
               '  [[ -r "$bfile.$ext" ]] || { echo "Missing input: $bfile.$ext" >&2; exit 1; }',
               'done', '[[ ! -e "$run_out" && ! -L "$run_out" ]] || { echo "Output exists" >&2; exit 1; }',

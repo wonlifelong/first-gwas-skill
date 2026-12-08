@@ -232,6 +232,8 @@ It writes `set -euo pipefail`, quoted arguments, input/output existence checks,
 resource directives, thread limits and independent per-job logs under
 `RUN_OUT.logs` (or `--log-dir`). The scheduler's bootstrap log is separate; the
 runtime report goes into the job log directory. Existing outputs are protected.
+The generated script uses GNU `realpath -m` (coreutils) to reject log/output
+aliases through symbolic links before creating the log directory.
 
 Sample/SNP counts are supplied by the user for planning, not read from remote data.
 If memory is omitted, a conservative size-based heuristic includes dense-K storage

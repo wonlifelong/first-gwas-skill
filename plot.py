@@ -256,6 +256,7 @@ def main():
             command.add_argument("--marker", required=True)
             command.add_argument("--trait-label", default="Trait")
     args = parser.parse_args()
+    fig = None
     try:
         if args.out.suffix.lower() not in {".png", ".pdf", ".svg"}:
             raise ValueError("Output extension must be PNG, PDF or SVG")
@@ -290,10 +291,11 @@ def main():
             for path in created:
                 path.unlink()
             raise
-        finally:
-            plt.close(fig)
     except (ValueError, OSError, KeyError, TypeError) as error:
         parser.exit(1, f"Error: {error}\n")
+    finally:
+        if fig is not None:
+            plt.close(fig)
 
 
 if __name__ == "__main__":

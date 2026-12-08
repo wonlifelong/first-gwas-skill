@@ -61,7 +61,7 @@ def distribution(rows):
     values = [value for _, value in complete]
     if any(not math.isfinite(value) for value in values):
         raise ValueError("Nonfinite phenotype")
-    scale = max(max(map(abs, values)), 1.)
+    scale = max(map(abs, values)) or 1.
     x = [v / scale for v in values]
     mean = math.fsum(v / n for v in x)
     centered = [v - mean for v in x]
@@ -74,7 +74,11 @@ def distribution(rows):
         return ordered[lo] + (ordered[min(lo+1, n-1)]-ordered[lo])*(position-lo)
     q1, q3 = quantile(.25), quantile(.75)
     low, high = q1-3*(q3-q1), q3+3*(q3-q1)
-    report.update(mean=mean*scale, sd=sd*scale if n > 1 else None,
+    reported_sd = sd*scale if n > 1 else None
+    if reported_sd is not None and not math.isfinite(reported_sd):
+        reported_sd = None
+        report["warnings"].append("SD exceeds floating-point range; reported as null")
+    report.update(mean=mean*scale, sd=reported_sd,
                   q1=q1*scale, q3=q3*scale)
     if m2 and n >= 3:
         z = [v/math.sqrt(m2) for v in centered]

@@ -47,6 +47,8 @@ def fit(groups, dosage, trait):
     if information <= 0:
         return dict(result, status="no_within_group_variation")
     beta = float(dosage @ trait / information)
+    if not math.isfinite(beta):
+        return dict(result, status="non_finite_fit")
     alt_carriers = int(np.count_nonzero(informative & (raw_dosage > 0)))
     ref_carriers = int(np.count_nonzero(informative & (raw_dosage < 2)))
     leverage = float(np.max(dosage ** 2) / information)
