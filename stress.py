@@ -207,33 +207,71 @@ def simulate(path):
             writer.writerow([f"line_{index:04d}", group, value, *counts])
 
 
+def association_evidence(path, markers=None):
+    """Validate upstream results; summary tables cannot refit kinship models."""
+    from gwas import association_header, additive_records
+    records = {}
+    with path.open(encoding="utf-8-sig") as stream:
+        header = association_header(stream)
+        if "SNP" not in header:
+            raise ValueError("Association evidence needs SNP IDs")
+        seen = set()
+        for row, p in additive_records(stream, header):
+            marker = row["SNP"]
+            if marker in seen:
+                raise ValueError(f"Ambiguous repeated SNP ID: {marker}")
+            seen.add(marker)
+            if markers is None or marker in markers:
+                records[marker] = dict(row, P=p)
+    if markers is not None and set(markers)-records.keys():
+        raise ValueError("Candidate SNPs missing from association results: " +
+                         ", ".join(sorted(set(markers)-records.keys())))
+    if not records:
+        raise ValueError("No association records")
+    return dict(source_format=getattr(header, "source_format", "plink"), records=records,
+                interpretation="Upstream evidence only; HC1 sensitivity does not refit LMM "
+                "or verify allele orientation, phenotype scale or original covariates")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    source = parser.add_mutually_exclusive_group(required=True)
+    source = parser.add_mutually_exclusive_group()
     source.add_argument("--input", type=Path)
     source.add_argument("--simulate", type=Path)
+    parser.add_argument("--association", type=Path, help="PLINK or GEMMA Wald evidence table")
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--draws", type=int, default=100)
     parser.add_argument("--seed", type=int, default=2026)
     args = parser.parse_args()
+    if not (args.input or args.simulate or args.association):
+        parser.error("Supply --input, --simulate or --association")
     if args.draws < 1 or args.seed < 0:
         parser.error("draws must be positive and seed must be nonnegative")
     try:
-        source_path = args.input or args.simulate
+        source_path = args.input or args.simulate or args.association
         if args.out.resolve() == source_path.resolve():
             raise ValueError("Input CSV and output JSON must use different paths")
         if args.out.exists() or args.out.is_symlink():
             raise FileExistsError(f"Output path already exists: {args.out}")
+        if args.association and args.out.resolve() == args.association.resolve():
+            raise ValueError("Association input and output must use different paths")
+        if args.association and not (args.input or args.simulate):
+            evidence = association_evidence(args.association)
+            with args.out.open("x", encoding="utf-8") as stream:
+                json.dump(dict(status="success", association=evidence), stream, indent=2, allow_nan=False)
+            return
         if args.simulate:
             simulate(args.simulate)
         groups, outcome, loci = read_input(source_path)
         results = {name: audit(groups, outcome, dosage, args.draws, args.seed)
                    for name, dosage in loci.items()}
+        evidence = association_evidence(args.association, loci) if args.association else None
         adjust_interactions(results)
         estimable = sum(locus["full"]["beta"] is not None for locus in results.values())
         inferential = sum(locus["full"]["status"] == "ok" for locus in results.values())
         report = json.dumps({"status": "success" if estimable else "error",
                              "error": None if estimable else "No estimable candidate effects",
+                             "association": evidence,
                              "total_loci": len(results), "estimable_loci": estimable,
                              "inferential_loci": inferential,
                              "draws": args.draws, "seed": args.seed,

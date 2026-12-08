@@ -1,0 +1,65 @@
+"""Linux CI integration: real PLINK INT, optional real GEMMA, annotation and Slurm."""
+import json
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+
+
+def main():
+    root = Path(sys.argv[1]).resolve()
+    source = root/'gwas-linear'/'demo'
+    repo = Path(__file__).resolve().parents[1]
+    def run(*args):
+        result = subprocess.run([sys.executable, *map(str, args)], cwd=repo,
+                                capture_output=True, text=True, check=True)
+        print(result.stdout)
+        if result.stderr:
+            print(result.stderr, file=sys.stderr)
+        return result.stdout
+    original = source.with_suffix('.fam').read_bytes()
+    transformed = json.loads(run('gwas.py', '--plink', 'plink1.9', 'run', '--bfile', source,
+                                 '--out', root/'int-demo', '--model', 'linear', '--pcs', 3,
+                                 '--transform', 'int', '--json'))
+    assert transformed['status'] == 'success' and transformed['transform']['enabled']
+    assert transformed['transform']['valid_n'] > 3
+    assert source.with_suffix('.fam').read_bytes() == original
+    # Check that PLINK actually consumed the named INT phenotype.
+    association_log = (root/'int-demo'/'association.log').read_text()
+    assert '--pheno phenotype.int.tsv' in association_log and '--pheno-name INT' in association_log
+    input_audit = json.loads(run('audit.py', 'inputs', '--bfile', root/'int-demo'/'unrelated',
+                                '--pheno', root/'int-demo'/'phenotype.int.tsv', '--trait', 'INT',
+                                '--model', 'linear'))
+    assert input_audit['status'] == 'success'
+    assert input_audit['phenotype_distribution']['n'] == transformed['transform']['valid_n']
+    association = Path(transformed['artifacts']['association'])
+    if shutil.which('gemma'):
+        report = json.loads(run('gwas.py', '--plink', 'plink1.9', 'run', '--bfile', source,
+                                '--out', root/'gemma-demo', '--model', 'linear', '--pcs', 3,
+                                '--backend', 'gemma', '--transform', 'int', '--json'))
+        assert report['status'] == 'success' and report['backend'] == 'gemma'
+        assert Path(report['artifacts']['kinship']).stat().st_size > 0
+        association = Path(report['artifacts']['association'])
+        audited = json.loads(run('audit.py', 'results', association, '--threshold', '.5'))
+        assert audited['source_format'] == 'gemma_wald' and audited['valid_tests'] > 0
+        run('stress.py', '--association', association, '--out', root/'gemma-evidence.json')
+        for kind in ('manhattan', 'qq'):
+            flags = ['--threshold', '.5'] if kind == 'manhattan' else []
+            run('plot.py', kind, '--input', association, '--out', root/(kind+'-gemma.png'), *flags)
+        print('Real GEMMA -gk 1 / -lmm 1 passed')
+    else:
+        print('GEMMA unavailable; native result parsing and downstream chain covered by unit tests')
+    annotation = root/'synthetic.gff3'
+    annotation.write_text(''.join(f'{i}\tsim\tgene\t1\t1000000000\t.\t+\t.\tID=g{i}\n'
+                                  for i in range(1, 23)))
+    run('annotate.py', '--input', association, '--annotation', annotation, '--threshold', '.5',
+        '--build', 'synthetic-only', '--out', root/'annotation-demo')
+    assert json.loads((root/'annotation-demo'/'annotation.json').read_text())['region_count'] > 0
+    run('gwas.py', 'slurm', '--bfile', '/cluster/cohort', '--workdir', '/cluster/toolkit',
+        '--run-out', '/cluster/results/new', '--samples', '240', '--snps', '1200',
+        '--out', root/'job.sbatch', '--json')
+    subprocess.run(['bash', '-n', str(root/'job.sbatch')], check=True)
+
+
+if __name__ == '__main__':
+    main()

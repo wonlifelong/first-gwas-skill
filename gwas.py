@@ -58,10 +58,21 @@ def inspect(prefix):
     return len(ids), variants
 
 
+class AssociationHeader(list):
+    source_format = "plink"
+
+
 def association_header(stream):
-    header = stream.readline().split()
+    header = AssociationHeader(stream.readline().split())
     if len(header) != len(set(header)):
         raise ValueError("Duplicate association column names")
+    if {"chr", "rs", "ps", "p_wald"}.issubset(header):
+        mapping = {"chr": "CHR", "rs": "SNP", "ps": "BP", "p_wald": "P",
+                   "beta": "BETA", "se": "SE", "allele1": "A1", "allele0": "A0"}
+        header = AssociationHeader([mapping.get(field, field) for field in header] + ["TEST"])
+        header.source_format = "gemma_wald"
+        if len(set(header)) != len(header):
+            raise ValueError("Ambiguous GEMMA association columns")
     if not {"TEST", "P"}.issubset(header):
         raise ValueError("Association table needs TEST and P columns")
     return header
@@ -75,6 +86,8 @@ def additive_records(stream, header):
         fields = line.split()
         if not fields:
             continue
+        if getattr(header, "source_format", "plink") == "gemma_wald":
+            fields.append("ADD")
         if len(fields) != len(header):
             raise ValueError(f"Invalid association row at line {number}")
         row = dict(zip(header, fields))
@@ -102,6 +115,15 @@ def additive_records(stream, header):
             raise ValueError(f"Invalid P value at line {number}") from None
         if not 0 <= value <= 1:
             raise ValueError(f"Invalid P value at line {number}")
+        if getattr(header, "source_format", "plink") == "gemma_wald":
+            for field in ("BETA", "SE"):
+                if field in row:
+                    try:
+                        estimate = float(row[field])
+                    except ValueError:
+                        raise ValueError(f"Invalid GEMMA {field} at line {number}") from None
+                    if not math.isfinite(estimate) or (field == "SE" and estimate <= 0):
+                        raise ValueError(f"Invalid GEMMA {field}")
         yield row, value
 
 
@@ -138,6 +160,12 @@ def parse_args():
                        help="Count additive tests with P below this value (default: %(default)g)")
         if name == "run":
             s.add_argument("--bfile", required=True, help="BED/BIM/FAM prefix; phenotype in FAM column 6")
+            s.add_argument("--transform", choices=["none", "int"], default="none")
+            s.add_argument("--backend", choices=["plink", "gemma"], default="plink")
+            s.add_argument("--gemma", default="gemma")
+            s.add_argument("--threads", type=int)
+    from cluster import add_slurm_parser
+    add_slurm_parser(sub)
     for command in sub.choices.values():
         command.add_argument("--json", action="store_true", default=argparse.SUPPRESS,
                              help="Output a JSON report")
@@ -146,6 +174,17 @@ def parse_args():
 
 def main(report, args=None):
     a = args if args is not None else parse_args()
+    if a.command == "slurm":
+        from cluster import generate_slurm
+        report.update(generate_slurm(a))
+        return
+    transform = getattr(a, "transform", "none")
+    if transform == "int" and a.model != "linear":
+        raise ValueError("--transform int requires --model linear")
+    if getattr(a, "backend", "plink") == "gemma" and a.model != "linear":
+        raise ValueError("GEMMA LMM requires --model linear")
+    if getattr(a, "threads", None) is not None and a.threads < 1:
+        raise ValueError("--threads must be positive")
     if a.command == "check":
         report["counts"]["input"] = dict(zip(("samples","variants"), inspect(a.bfile)))
         return
@@ -154,6 +193,8 @@ def main(report, args=None):
     if not 0 < a.threshold <= 1:
         raise ValueError("--threshold must be in (0, 1]")
     report["threshold"] = a.threshold
+    report["transform"] = dict(method=transform, enabled=transform != "none")
+    report["backend"] = getattr(a, "backend", "plink")
     exe = a.plink if Path(a.plink).is_file() else shutil.which(a.plink)
     if not exe:
         raise ValueError("PLINK 1.9 missing; supply --plink PATH before the subcommand")
@@ -164,6 +205,10 @@ def main(report, args=None):
     if a.command == "run":
         source = str(Path(a.bfile).resolve())
         counts = inspect(source)
+    if getattr(a, "backend", "plink") == "gemma":
+        from gemma_backend import run_gemma
+        run_gemma(a, report, exe, version)
+        return
     a.out.mkdir(parents=True, exist_ok=False)
     (a.out/"version.txt").write_text(version)
 
@@ -173,7 +218,8 @@ def main(report, args=None):
         log = a.out/(stage+".log")
         report["artifacts"]["current_log"] = str(log.resolve())
         with (a.out/(stage+".console")).open("wb") as console:
-            proc = subprocess.run([exe, *args], cwd=a.out, stdout=console, stderr=subprocess.STDOUT)
+            thread_args = ["--threads", str(a.threads)] if getattr(a, "threads", None) else []
+            proc = subprocess.run([exe, *thread_args, *args], cwd=a.out, stdout=console, stderr=subprocess.STDOUT)
         if proc.returncode:
             details = []
             for file in (a.out/(stage+".console"), log):
@@ -227,7 +273,12 @@ def main(report, args=None):
             raise ValueError("Unexpected number of PCs; inspect structure.log")
         n = 1 + sum(1 for _ in f)
     record("pca",(n,len((a.out/"ld.prune.in").read_text().splitlines())))
-    run("--bfile","unrelated","--covar","structure.eigenvec","--allow-no-sex",
+    phenotype_args = []
+    if transform == "int":
+        from phenotype import write_int
+        report["transform"] = write_int(a.out/"unrelated.fam", a.out/"phenotype.int.tsv")
+        phenotype_args = ["--pheno", "phenotype.int.tsv", "--pheno-name", "INT"]
+    run("--bfile","unrelated",*phenotype_args,"--covar","structure.eigenvec","--allow-no-sex",
         "--"+a.model,"hide-covar","--adjust","--out","association")
     logtext = (a.out/"association.log").read_text(errors="replace")
     match = re.search(r"lambda[^=\n]*=\s*([\d.eE+-]+)",logtext,re.I)
@@ -255,6 +306,8 @@ if __name__ == "__main__":
         print(json.dumps(report, ensure_ascii=True, allow_nan=False))
     elif report["error_detail"]:
         print(report["failed_step"], report["error_detail"], file=sys.stderr)
+    elif args.command == "slurm":
+        print("Generated:", report["sbatch"])
     else:
         print("Counts:", report["counts"], "Results:", report["artifacts"].get("top20",""))
     sys.exit(int(report["status"] == "error"))

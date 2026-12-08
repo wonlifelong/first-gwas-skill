@@ -94,6 +94,10 @@ def inputs(args):
         report.update(controls=values[1], cases=values[2], both_classes=len(values) == 2)
     else:
         report["trait_varies"] = len(values) > 1
+        from phenotype import distribution
+        report["phenotype_distribution"] = distribution(
+            [(key, float(phenotypes[key][0])) for key in sorted(eligible)])
+        report["phenotype_distribution"]["scope"] = "complete phenotype/covariate samples"
     if not matched:
         report.update(status="error", error="No matching FID/IID pairs between genotype and phenotype")
     elif not eligible:
@@ -137,7 +141,7 @@ def results(args):
             if best is None or value < best["P"]:
                 best = dict(row)
                 best["P"] = value
-    report = dict(add_tests=total, valid_tests=valid, missing_tests=total-valid,
+    report = dict(source_format=getattr(header, "source_format", "plink"), add_tests=total, valid_tests=valid, missing_tests=total-valid,
                   threshold=args.threshold, significant_rows=hits if valid else None, top_hit=best)
     if not valid:
         report.update(status="error", error="No valid additive tests")

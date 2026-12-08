@@ -1,5 +1,7 @@
 # First GWAS Skill
 
+[中文使用指南](QUICKSTART.md) · [English](README_EN.md) · [Repository overview](README.md)
+
 A Chinese-language skill and command-line toolkit for learning, running, and troubleshooting a first genome-wide association study (GWAS). It checks inputs and existing results, runs a baseline PLINK 1.9 workflow, and shows how candidate SNP estimates change when a group is left out.
 
 ## Disclaimer and permitted use
@@ -61,7 +63,7 @@ Use `--plink /path/to/plink` before the subcommand if the executable is outside 
 
 For a real cohort, use `run --bfile PREFIX --model linear` for a quantitative phenotype, or `--model logistic` for a case–control phenotype. The automated runner takes its phenotype from the sixth FAM column. The quick start documents the route with a separate phenotype table. Use unique variant IDs before running LD pruning. Input audits report unmatched samples, unusable phenotypes, and, when supplied, rank or sample-count problems in the complete-case covariate matrix.
 
-The automated runner uses PCA-adjusted regression and human-style autosome and HWE filters. For plant panels, review the chromosome definitions and filtering rules before using the manual workflow. A panel with related lines may need a kinship-aware model. The workflow counts additive test rows below the selected threshold; linked markers can contribute several rows for the same region. Windows smoke tests and GitHub Actions Linux demos have run for both models. Slurm has yet to be tested end to end.
+The automated runner uses PCA-adjusted regression and human-style autosome and HWE filters. For plant panels, review the chromosome definitions and filtering rules before using the manual workflow. For related continuous-trait cohorts, the optional `run --backend gemma --model linear` backend computes a kinship matrix and runs a GEMMA LMM; see [English usage and limits](README_EN.md). The workflow counts additive test rows below the selected threshold; linked markers can contribute several rows for the same region. Windows smoke tests and GitHub Actions Linux demos have run for both models. The `slurm` command generates scripts tested with `bash -n`; submission to an actual scheduler remains untested.
 
 ## Plot your results
 
@@ -167,12 +169,12 @@ Rscript examples/plot_examples.R maize-effects.csv calibration-new.csv docs/figu
 
 ## Current scope and known limitations
 
-- The automated runner uses PCA-adjusted ordinary regression and fixed
+- The default PLINK runner uses PCA-adjusted ordinary regression and fixed
   human-style filtering defaults. Plant chromosome definitions, HWE assumptions,
   extra covariates, and related panels need study-specific analysis choices.
 - Candidate sensitivity fits adjust group means and assume independent lines.
-  Kinship correction, family-clustered inference, and alignment with all original
-  GWAS covariates require further implementation and validation.
+  The separate GEMMA backend models kinship in the association scan. Candidate
+  HC1 sensitivity still does not refit that LMM or model family dependence.
 - The 0/1/2 candidate CSV describes diploid allele counts and continuous traits.
   Encode missing values as empty, NA, NaN, or a dot. A numeric -9 in this CSV is
   treated as a measured trait value; the PLINK phenotype-table audit uses -9 as
@@ -202,3 +204,10 @@ Report sample and variant exclusions, covariates, the model, and the multiple-te
 - Marees et al. provided the teaching sequence for quality control, population structure, and association testing. [Tutorial repository](https://github.com/MareesAT/GWA_tutorial) · [Paper](https://doi.org/10.1002/mpr.1608)
 - PLINK 1.9 performs genotype conversion, filtering, PCA, and association regression. [PLINK documentation](https://www.cog-genomics.org/plink/1.9/)
 - firstsun-dev's Book Distiller informed the approach to turning tutorial material into a reusable skill. [Book Distiller](https://github.com/firstsun-dev/skills/tree/main/custom/basic/book-distiller)
+
+## Optional phenotype, LMM, annotation and cluster tools
+
+See [README_EN.md](README_EN.md) for continuous-phenotype skewness/kurtosis and
+outlier auditing, opt-in Blom INT, native GEMMA Wald result compatibility,
+physical-distance lead regions and GFF3/GTF gene annotation, and Slurm generation.
+The default PLINK commands and non-commercial terms remain unchanged.
