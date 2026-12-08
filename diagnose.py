@@ -48,13 +48,16 @@ def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("log", type=Path)
     args = p.parse_args()
-    report = scan_log(args.log, evidence_limit=20)
-    evidence = report["evidence"]
-    print("匹配到的诊断行" if evidence else "日志末尾（需结合退出状态判断）")
-    for item in evidence or report["tail"]:
-        print(f'{item["line"]}: {item["text"]}')
-        for hint in item.get("checks", []):
-            print("  建议核对：" + hint)
+    try:
+        report = scan_log(args.log, evidence_limit=20)
+        evidence = report["evidence"]
+        print("匹配到的诊断行" if evidence else "日志末尾（需结合退出状态判断）")
+        for item in evidence or report["tail"]:
+            print(f'{item["line"]}: {item["text"]}')
+            for hint in item.get("checks", []):
+                print("  建议核对：" + hint)
+    except (OSError, ValueError) as error:
+        p.exit(1, f"Error: {error}\n")
 
 
 if __name__ == "__main__":

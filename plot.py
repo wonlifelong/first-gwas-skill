@@ -44,10 +44,15 @@ def qq_messages(count):
     return messages
 
 
-def association_plot(args):
+def association_plot(args, metadata=None):
     rows, skipped = association(args.input)
     p = np.array([row[2] for row in rows])
     zero_count = int((p == 0).sum())
+    if metadata is not None:
+        metadata["association_counts"] = {
+            "valid_additive_tests": len(rows), "missing_p": skipped, "zero_p": zero_count}
+        if args.kind == "qq":
+            metadata["warnings"] = qq_messages(len(rows))
     observed = -np.log10(np.maximum(p, np.nextafter(0., 1.)))
     fig, ax = plt.subplots(figsize=(10, 5), layout="constrained")
     if args.kind == "qq":
@@ -266,16 +271,10 @@ def main():
         handlers = {"manhattan": association_plot, "qq": association_plot,
                     "pca": pca_plot, "genotype": genotype_plot, "sensitivity": sensitivity_plot}
         metadata = provenance(args)
-        fig = handlers[args.kind](args)
+        fig = (association_plot(args, metadata) if args.kind in {"manhattan", "qq"}
+               else handlers[args.kind](args))
         if provenance(args)["sources"] != metadata["sources"]:
             raise ValueError("Input changed while plotting; rerun with stable input files")
-        if args.kind in {"manhattan", "qq"}:
-            rows, skipped = association(args.input)
-            metadata["association_counts"] = {
-                "valid_additive_tests": len(rows), "missing_p": skipped,
-                "zero_p": sum(row[2] == 0 for row in rows)}
-        if args.kind == "qq":
-            metadata["warnings"] = qq_messages(len(rows))
         args.out.parent.mkdir(parents=True, exist_ok=True)
         created = []
         try:

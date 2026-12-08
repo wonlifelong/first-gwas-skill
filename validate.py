@@ -36,7 +36,10 @@ def benchmark(repeats, draws, output):
             freq = rng.uniform(.1, .8, 18)
             x = rng.binomial(2, freq[families]).astype(float)
             y = (.4 + shift * (group == 0)) * x + rng.normal(size=18)[families] + rng.normal(size=len(x))
-            target = fit(group[kept], x[kept], y[kept])["beta"]
+            model = fit(group[kept], x[kept], y[kept])
+            if model["status"] != "ok":
+                raise ValueError(f"Benchmark target fit failed: {model['status']}")
+            target = model["beta"]
             for method in range(2):
                 effects = []
                 for _ in range(draws):
@@ -44,7 +47,10 @@ def benchmark(repeats, draws, output):
                         index = rng.choice(len(x), kept.sum(), replace=False)
                     else:
                         index = np.isin(families, rng.choice(18, 12, replace=False))
-                    effects.append(fit(group[index], x[index], y[index])["beta"])
+                    model = fit(group[index], x[index], y[index])
+                    if model["status"] != "ok":
+                        raise ValueError(f"Benchmark reference fit failed: {model['status']}")
+                    effects.append(model["beta"])
                 low, high = np.quantile(effects, [.025, .975])
                 hits[method] += target < low or target > high
         for name, count in zip(["individual", "whole_family"], hits):
@@ -69,5 +75,5 @@ if __name__ == "__main__":
             raise FileExistsError(f"Output path already exists: {args.out}")
         check_baseline(args.input)
         benchmark(args.repeats, args.draws, args.out)
-    except (ValueError, OSError, AssertionError) as error:
+    except (ValueError, OSError, AssertionError, KeyError) as error:
         parser.exit(1, f"Error: {error}\n")

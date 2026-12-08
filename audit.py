@@ -66,7 +66,7 @@ def dependent_covariates(names, rows):
 def inputs(args):
     samples, variants = inspect(args.bfile)
     with Path(args.bfile + ".fam").open() as stream:
-        ids = {tuple(row.split()[:2]) for row in stream}
+        ids = {tuple(row.split()[:2]) for row in stream if row.strip()}
     phenotypes = sample_table(args.pheno, [args.trait])
     matched = ids.intersection(phenotypes)
     eligible = set()

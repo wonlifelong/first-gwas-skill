@@ -21,6 +21,8 @@ def inspect(prefix):
     with open(str(prefix) + ".fam") as f:
         for line in f:
             row = line.split()
+            if not row:
+                continue
             if len(row) != 6 or tuple(row[:2]) in ids:
                 raise ValueError("Invalid FAM row or duplicate FID/IID")
             ids.add(tuple(row[:2]))
@@ -121,9 +123,10 @@ def summarize_association(path, threshold):
     return header, ranked, hits
 
 
-def main(report):
+def parse_args():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--plink", default="plink", help="PLINK 1.9 executable")
+    p.add_argument("--json", action="store_true", help="Output a JSON report")
     sub = p.add_subparsers(dest="command", required=True)
     sub.add_parser("check").add_argument("--bfile", required=True)
     for name in ("demo", "run"):
@@ -135,7 +138,14 @@ def main(report):
                        help="Count additive tests with P below this value (default: %(default)g)")
         if name == "run":
             s.add_argument("--bfile", required=True, help="BED/BIM/FAM prefix; phenotype in FAM column 6")
-    a = p.parse_args([x for x in sys.argv[1:] if x != "--json"])
+    for command in sub.choices.values():
+        command.add_argument("--json", action="store_true", default=argparse.SUPPRESS,
+                             help="Output a JSON report")
+    return p.parse_args()
+
+
+def main(report, args=None):
+    a = args if args is not None else parse_args()
     if a.command == "check":
         report["counts"]["input"] = dict(zip(("samples","variants"), inspect(a.bfile)))
         return
@@ -235,12 +245,13 @@ def main(report):
 if __name__ == "__main__":
     report = dict(status="success", failed_step="preflight", error_detail=None,
                   genome_wide_sig_hits=None, lambda_gc=None, counts={}, top_hit=None, artifacts={})
+    args = parse_args()
     try:
-        main(report)
+        main(report, args)
         report["failed_step"] = None
     except (ValueError, OSError, subprocess.CalledProcessError) as error:
         report.update(status="error", error_detail=str(error))
-    if "--json" in sys.argv:
+    if args.json:
         print(json.dumps(report, ensure_ascii=True, allow_nan=False))
     elif report["error_detail"]:
         print(report["failed_step"], report["error_detail"], file=sys.stderr)

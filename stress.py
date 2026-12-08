@@ -14,7 +14,11 @@ MAX_PARTIAL_LEVERAGE = 0.2
 
 
 def fit(groups, dosage, trait):
-    """Group-adjusted additive regression with an HC1 standard error."""
+    """Group-adjusted HC1 regression with asymptotic normal inference.
+
+    HC1 is a sandwich variance estimate: n - groups - 1 is the residual
+    df used in its scaling, not an exact Student-t reference distribution.
+    """
     raw_dosage = dosage
     genotype_counts = [int(np.count_nonzero(dosage == value)) for value in (0, 1, 2)]
     dosage = dosage.astype(float, copy=True)
@@ -55,6 +59,8 @@ def fit(groups, dosage, trait):
     residual = trait - beta * dosage
     score = dosage * residual
     se = math.sqrt(float(score @ score) * n / (n - len(levels) - 1)) / information
+    if not math.isfinite(beta) or not math.isfinite(se):
+        return dict(result, beta=None, status="non_finite_fit")
     if se <= 0:
         return dict(result, status="zero_standard_error")
     return dict(result, status="ok", beta=beta, se=se,
@@ -79,10 +85,12 @@ def audit(groups, outcome, dosage, draws, seed):
         interaction.update(status="not_estimable", reason="groups_without_complete_samples",
                            missing_groups=missing_groups, wald=None, df=None, p=None)
     comparisons = {}
-    for group in sorted(set(groups)):
+    levels = sorted(set(groups))
+    streams = np.random.SeedSequence(seed).spawn(len(levels))
+    for group, stream in zip(levels, streams):
         keep = groups != group
         n_keep = int(keep.sum())
-        rng = np.random.default_rng(seed)
+        rng = np.random.default_rng(stream)
         random_runs = []
         for _ in range(draws):
             index = rng.choice(len(groups), n_keep, replace=False)
@@ -130,7 +138,14 @@ def test_interaction(groups, dosage, outcome):
                           for item in estimates.values()]) * n / (n - 2 * len(estimates))
     differences = betas[1:] - betas[0]
     covariance = np.diag(variances[1:]) + variances[0]
-    wald = max(0.0, float(differences @ np.linalg.solve(covariance, differences)))
+    if not np.isfinite(covariance).all():
+        return dict(result, status="unstable_covariance")
+    try:
+        wald = float(differences @ np.linalg.solve(covariance, differences))
+    except np.linalg.LinAlgError:
+        return dict(result, status="unstable_covariance")
+    if not math.isfinite(wald) or wald < 0:
+        return dict(result, status="unstable_covariance")
     return dict(result, status="ok", wald=wald, df=df, p=chi_square_sf(wald, df))
 
 
