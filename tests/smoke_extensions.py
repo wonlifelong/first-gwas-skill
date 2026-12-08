@@ -8,14 +8,26 @@ import sys
 
 def main():
     root = Path(sys.argv[1]).resolve()
-    source = root/'gwas-linear'/'demo'
+    demo = root/'gwas-linear'/'demo'
+    source = root/'extension-input'
+    # PLINK --dummy starts at BP=0. These synthetic-only coordinates are shifted
+    # to 1-based positions for the annotation integration fixture.
+    for extension in ('.bed', '.fam'):
+        source.with_suffix(extension).write_bytes(demo.with_suffix(extension).read_bytes())
+    bim = []
+    for line in demo.with_suffix('.bim').read_text().splitlines():
+        fields = line.split()
+        fields[3] = str(int(fields[3]) + 1)
+        bim.append(' '.join(fields))
+    source.with_suffix('.bim').write_text('\n'.join(bim)+'\n')
     repo = Path(__file__).resolve().parents[1]
     def run(*args):
         result = subprocess.run([sys.executable, *map(str, args)], cwd=repo,
-                                capture_output=True, text=True, check=True)
+                                capture_output=True, text=True, check=False)
         print(result.stdout)
         if result.stderr:
             print(result.stderr, file=sys.stderr)
+        result.check_returncode()
         return result.stdout
     original = source.with_suffix('.fam').read_bytes()
     transformed = json.loads(run('gwas.py', '--plink', 'plink1.9', 'run', '--bfile', source,

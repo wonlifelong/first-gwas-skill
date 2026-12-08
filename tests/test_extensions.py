@@ -189,6 +189,12 @@ class ExtensionTests(unittest.TestCase):
         self.assertEqual(regions[0]['lead']['snp'], 'a')
         self.assertEqual((regions[0]['start'], regions[0]['end']), (100, 120))
 
+    def test_annotation_rejects_zero_coordinates(self):
+        path = self.root/'zero.txt'
+        path.write_text('CHR SNP BP TEST P\n1 s 0 ADD .01\n')
+        with self.assertRaisesRegex(ValueError, '1-based'):
+            annotate.lead_regions(path, .05, 10)
+
     def test_annotation_cli_native_gemma_and_empty_hits(self):
         path, gff = self.root/'assoc.txt', self.root/'genes.gff3'
         path.write_text(GEMMA)
