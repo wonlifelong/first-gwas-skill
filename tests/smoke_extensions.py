@@ -29,6 +29,30 @@ def main():
             print(result.stderr, file=sys.stderr)
         result.check_returncode()
         return result.stdout
+    # Exercise plant chromosome settings beyond the human autosome range.
+    plant = root / "plant-input"
+    for extension in (".bed", ".fam"):
+        plant.with_suffix(extension).write_bytes(source.with_suffix(extension).read_bytes())
+    plant_bim = []
+    for line in source.with_suffix(".bim").read_text().splitlines():
+        fields = line.split()
+        fields[0] = "25"
+        plant_bim.append(" ".join(fields))
+    plant.with_suffix(".bim").write_text("\n".join(plant_bim) + "\n")
+    phenotypes = root / "plant-traits.tsv"
+    fam = [line.split() for line in plant.with_suffix(".fam").read_text().splitlines()]
+    phenotypes.write_text("FID\tIID\tyield\n" + "".join(
+        "\t".join([row[0], row[1], row[5]]) + "\n" for row in reversed(fam)))
+    plant_report = json.loads(run(
+        "gwas.py", "--plink", "plink1.9", "run", "--bfile", plant,
+        "--profile", "agriculture", "--chr-set", "25", "--pheno", phenotypes,
+        "--trait", "yield", "--pcs", "3", "--ld-window", "40", "--ld-step", "4",
+        "--ld-r2", ".3", "--out", root/"plant-plink", "--json"))
+    assert plant_report["status"] == "success"
+    assert plant_report["analysis_settings"]["relatedness"] == "keep"
+    plant_log = (root/"plant-plink"/"loose.log").read_text()
+    assert "--chr-set 25" in plant_log and "--autosome" not in plant_log
+    assert not (root/"plant-plink"/"removed.tsv").exists()
     original = source.with_suffix('.fam').read_bytes()
     transformed = json.loads(run('gwas.py', '--plink', 'plink1.9', 'run', '--bfile', source,
                                  '--out', root/'int-demo', '--model', 'linear', '--pcs', 3,
@@ -46,7 +70,8 @@ def main():
     assert input_audit['phenotype_distribution']['n'] == transformed['transform']['valid_n']
     association = Path(transformed['artifacts']['association'])
     if shutil.which('gemma'):
-        report = json.loads(run('gwas.py', '--plink', 'plink1.9', 'run', '--bfile', source,
+        report = json.loads(run('gwas.py', '--plink', 'plink1.9', 'run', '--bfile', plant, '--profile', 'agriculture', '--chr-set', '25',
+                                '--pheno', phenotypes, '--trait', 'yield',
                                 '--out', root/'gemma-demo', '--model', 'linear', '--pcs', 3,
                                 '--backend', 'gemma', '--transform', 'int', '--json'))
         assert report['status'] == 'success' and report['backend'] == 'gemma'
@@ -63,7 +88,7 @@ def main():
         print('GEMMA unavailable; native result parsing and downstream chain covered by unit tests')
     annotation = root/'synthetic.gff3'
     annotation.write_text(''.join(f'{i}\tsim\tgene\t1\t1000000000\t.\t+\t.\tID=g{i}\n'
-                                  for i in range(1, 23)))
+                                  for i in range(1, 26)))
     run('annotate.py', '--input', association, '--annotation', annotation, '--threshold', '.5',
         '--build', 'synthetic-only', '--out', root/'annotation-demo')
     assert json.loads((root/'annotation-demo'/'annotation.json').read_text())['region_count'] > 0

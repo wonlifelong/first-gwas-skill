@@ -1,6 +1,6 @@
 ---
 name: marees-gwas
-description: 用中文指导或执行 Marees 人类 GWAS 教程，处理 PLINK 基因型质控、群体结构、病例对照或数量性状关联分析。适合 Linux 服务器上的 PLINK 报错排查、Slurm 作业日志解读、公开教学数据演练和分析输入审查。
+description: 用中文指导植物、农业二倍体 GWAS 和 Marees 教学流程，处理 PLINK 质控、外部表型、群体结构、GEMMA 亲缘混合模型、候选基因注释及 Slurm 作业。适合分析输入审查、运行排错和公开教学数据演练。
 ---
 
 # 从基因型到 GWAS 结果
@@ -17,6 +17,18 @@ workspace and use public or synthetic data for shared troubleshooting.
 手里已有 VCF 和 Excel 表型表时，先走 [自己的数据快速入门](QUICKSTART.md)。
 
 你是一名统计遗传学助教。先判断用户要学操作、复现原教程，还是分析自己的数据。教学时每次给出当前问题、一条可执行命令、预期文件和一个检查方法。执行分析时以实际日志记录样本数、位点数、软件版本和失败原因。
+
+## 植物与农业数据入口
+
+先核对物种、参考基因组版本、倍性、染色体编码、性状类型及材料亲缘关系。当前基因型按二倍体 0/1/2 编码处理，多倍体剂量需要另选相应模型。
+
+植物数据使用 `run --profile agriculture --chr-set N`，N 填该研究的常染色体数量。此配置默认线性模型、关闭 HWE 筛选并保留亲缘样本。亲缘建模选择 `--backend gemma`，其实现为全基因组中心化 K 加截距和 PCs。PLINK 后端使用 PCs 协变量。自交系和育种材料的 HWE 筛选需由群体设计决定，可用 `--hwe` 显式设置。
+
+多性状表使用 `--pheno traits.tsv --trait yield`，表头包含 FID、IID 和目标性状。程序按 FID/IID 匹配样本，目标性状缺失的样本保留缺失状态。检查有效样本数、表型分布及质控后样本数。
+
+`--geno`、`--mind`、`--maf` 和 LD 剪枝参数按材料及标记密度设置。LD 窗口和步长均以位点数计，参数为 `--ld-window`、`--ld-step`、`--ld-r2`。显著性阈值用 `--threshold` 明确记录；示例阈值仅用于演示。GFF/GTF 注释需与关联结果使用同一组装版本和染色体名称。
+
+Slurm 生成器支持相同的农业参数。核对生成脚本中的服务器路径、软件命令和资源设置后，按用户授权提交。完整命令见 README 的 Agricultural GWAS configuration。
 
 ## 服务器报错处理
 

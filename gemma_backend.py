@@ -21,8 +21,15 @@ def run_gemma(a, report, plink, plink_version):
     out = a.out.resolve()
     (out/"version.txt").write_text(plink_version, encoding="utf-8")
     source = str(Path(a.bfile).resolve())
+    from agricultural import configure, external_phenotypes, write_external_phenotypes
+    a.backend = "gemma"
+    settings = configure(a)
+    report["analysis_settings"] = settings
+    input_phenotype_args = write_external_phenotypes(external_phenotypes(a), out)
     commands = []
     def run(stage, command):
+        if command[0] == plink:
+            command = [plink, *settings["chromosome_args"], *command[1:]]
         report["failed_step"] = stage
         log = out/(stage+".console")
         report["artifacts"]["current_log"] = str(log)
@@ -34,7 +41,7 @@ def run_gemma(a, report, plink, plink_version):
             raise ValueError(f"{stage} exited {proc.returncode}; see {log}")
     run("gemma-version", [executable, "-h"])
     qc = str(out/"qc")
-    run("qc", [plink, "--bfile", source, "--geno", ".02", "--mind", ".02", "--maf", ".05",
+    run("qc", [plink, "--bfile", source, *input_phenotype_args, *settings["filter_args"], *settings["qc_args"],
                "--threads", str(a.threads), "--make-bed", "--out", qc])
     counts = inspect(qc)
     report["counts"]["input"] = dict(zip(("samples", "variants"), inspect(source)))
@@ -63,7 +70,7 @@ def run_gemma(a, report, plink, plink_version):
     report["transform"].update(valid_n=len(valid), phenotype_file=str(out/"phenotype.tsv"))
     if a.transform == "int":
         report["transform"].update(formula="Blom (rank-3/8)/(n+1/4)", ties="average")
-    run("ld", [plink, "--bfile", qc, "--indep-pairwise", "50", "5", ".2", "--out", str(out/"ld")])
+    run("ld", [plink, "--bfile", qc, *settings["ld_args"], "--out", str(out/"ld")])
     run("pca", [plink, "--bfile", qc, "--extract", str(out/"ld.prune.in"),
                 "--pca", str(a.pcs), "--out", str(out/"structure")])
     pcs = {}

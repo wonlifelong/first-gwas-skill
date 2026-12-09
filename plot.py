@@ -24,7 +24,7 @@ def association(path):
         header = association_header(stream)
         if not {"CHR", "BP", "SNP"}.issubset(header):
             raise ValueError("Association table needs CHR, BP, SNP, TEST and P")
-        for row, p in additive_records(stream, header):
+        for row, p in additive_records(stream, header, exact=True):
             if p is None:
                 skipped += 1
                 continue
@@ -53,7 +53,7 @@ def association_plot(args, metadata=None):
             "valid_additive_tests": len(rows), "missing_p": skipped, "zero_p": zero_count}
         if args.kind == "qq":
             metadata["warnings"] = qq_messages(len(rows))
-    observed = -np.log10(np.maximum(p, np.nextafter(0., 1.)))
+    observed = np.array([-float(value.log10()) if value else -math.log10(np.nextafter(0., 1.)) for value in p])
     fig, ax = plt.subplots(figsize=(10, 5), layout="constrained")
     if args.kind == "qq":
         expected = -np.log10((np.arange(len(p)) + .5) / len(p))

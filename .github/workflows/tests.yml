@@ -22,12 +22,7 @@ jobs:
         run: |
           python -m pip install numpy matplotlib
           sudo apt-get update
-          sudo apt-get install -y plink1.9
-          if apt-cache show gemma >/dev/null 2>&1; then
-            sudo apt-get install -y gemma
-          else
-            echo "GEMMA package unavailable; simulated GEMMA fixtures remain mandatory"
-          fi
+          sudo apt-get install -y plink1.9 gemma
       - name: Run regression tests
         run: python -m unittest discover -s tests -v
       - name: Run PLINK demos

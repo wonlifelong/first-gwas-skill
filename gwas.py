@@ -1,4 +1,5 @@
 """Small PLINK 1.9 GWAS driver. Python 3.8+; no third-party modules."""
+from decimal import Decimal, InvalidOperation
 import argparse
 import json
 import heapq
@@ -78,7 +79,7 @@ def association_header(stream):
     return header
 
 
-def additive_records(stream, header):
+def additive_records(stream, header, exact=False):
     """Yield validated ADD rows and P values, retaining missing tests as None."""
     seen = {}
     identity = [field for field in ("CHR", "BP", "SNP", "TEST") if field in header]
@@ -110,10 +111,10 @@ def additive_records(stream, header):
             yield row, None
             continue
         try:
-            value = float(row["P"])
-        except ValueError:
+            value = Decimal(row["P"])
+        except InvalidOperation:
             raise ValueError(f"Invalid P value at line {number}") from None
-        if not 0 <= value <= 1:
+        if not value.is_finite() or not 0 <= value <= 1:
             raise ValueError(f"Invalid P value at line {number}")
         if getattr(header, "source_format", "plink") == "gemma_wald":
             for field in ("BETA", "SE"):
@@ -124,7 +125,7 @@ def additive_records(stream, header):
                         raise ValueError(f"Invalid GEMMA {field} at line {number}") from None
                     if not math.isfinite(estimate) or (field == "SE" and estimate <= 0):
                         raise ValueError(f"Invalid GEMMA {field}")
-        yield row, value
+        yield row, value if exact else float(value)
 
 
 def summarize_association(path, threshold):
@@ -133,10 +134,10 @@ def summarize_association(path, threshold):
         header = association_header(stream)
         def additive_rows():
             nonlocal hits
-            for row, value in additive_records(stream, header):
+            for row, value in additive_records(stream, header, exact=True):
                 if value is None:
                     continue
-                hits += value < threshold
+                hits += value < Decimal(str(threshold))
                 yield value, [row[field] for field in header]
 
         ranked = [row for _, row in heapq.nsmallest(20, additive_rows(), key=lambda item: item[0])]
@@ -154,12 +155,16 @@ def parse_args():
     for name in ("demo", "run"):
         s = sub.add_parser(name)
         s.add_argument("--out", required=True, type=Path, help="New output directory")
-        s.add_argument("--model", choices=["linear", "logistic"], default="logistic")
+        s.add_argument("--model", choices=["linear", "logistic"], default=None)
+        from agricultural import add_options
+        add_options(s)
         s.add_argument("--pcs", type=int, default=10)
         s.add_argument("--threshold", type=float, default=DEFAULT_THRESHOLD,
                        help="Count additive tests with P below this value (default: %(default)g)")
         if name == "run":
             s.add_argument("--bfile", required=True, help="BED/BIM/FAM prefix; phenotype in FAM column 6")
+            s.add_argument("--pheno", type=Path)
+            s.add_argument("--trait", help="Named column in the FID/IID phenotype table")
             s.add_argument("--transform", choices=["none", "int"], default="none")
             s.add_argument("--backend", choices=["plink", "gemma"], default="plink")
             s.add_argument("--gemma", default="gemma")
@@ -169,7 +174,10 @@ def parse_args():
     for command in sub.choices.values():
         command.add_argument("--json", action="store_true", default=argparse.SUPPRESS,
                              help="Output a JSON report")
-    return p.parse_args()
+    args = p.parse_args()
+    if hasattr(args, "model") and args.model is None:
+        args.model = "linear" if args.profile == "agriculture" else "logistic"
+    return args
 
 
 def main(report, args=None):
@@ -192,6 +200,9 @@ def main(report, args=None):
         raise ValueError("--pcs must be positive")
     if not 0 < a.threshold <= 1:
         raise ValueError("--threshold must be in (0, 1]")
+    from agricultural import configure, check_phenotype, external_phenotypes, write_external_phenotypes
+    settings = configure(a)
+    report["analysis_settings"] = settings
     report["threshold"] = a.threshold
     report["transform"] = dict(method=transform, enabled=transform != "none")
     report["backend"] = getattr(a, "backend", "plink")
@@ -202,15 +213,19 @@ def main(report, args=None):
     version = subprocess.check_output([exe, "--version"], stderr=subprocess.STDOUT, text=True, errors="replace")
     if "PLINK v1.9" not in version:
         raise ValueError("Requires PLINK 1.9")
+    phenotype_rows = None
     if a.command == "run":
         source = str(Path(a.bfile).resolve())
         counts = inspect(source)
+        phenotype_rows = external_phenotypes(a)
+        report["phenotype_preflight"] = check_phenotype(Path(source + ".fam"), a.model, a.pcs, phenotype_rows)
     if getattr(a, "backend", "plink") == "gemma":
         from gemma_backend import run_gemma
         run_gemma(a, report, exe, version)
         return
     a.out.mkdir(parents=True, exist_ok=False)
     (a.out/"version.txt").write_text(version)
+    input_phenotype_args = write_external_phenotypes(phenotype_rows, a.out)
 
     def run(*args):
         stage = args[args.index("--out")+1]
@@ -219,7 +234,7 @@ def main(report, args=None):
         report["artifacts"]["current_log"] = str(log.resolve())
         with (a.out/(stage+".console")).open("wb") as console:
             thread_args = ["--threads", str(a.threads)] if getattr(a, "threads", None) else []
-            proc = subprocess.run([exe, *thread_args, *args], cwd=a.out, stdout=console, stderr=subprocess.STDOUT)
+            proc = subprocess.run([exe, *settings["chromosome_args"], *thread_args, *args], cwd=a.out, stdout=console, stderr=subprocess.STDOUT)
         if proc.returncode:
             details = []
             for file in (a.out/(stage+".console"), log):
@@ -243,23 +258,23 @@ def main(report, args=None):
         source = "demo"
         counts = inspect(a.out/source)
     record("input", counts)
-    run("--bfile", source, "--missing", "--out", "baseline")
-    run("--bfile", source, "--autosome", "--geno", "0.2", "--mind", "0.2",
+    run("--bfile", source, *input_phenotype_args, "--missing", "--out", "baseline")
+    run("--bfile", source, *input_phenotype_args, *settings["filter_args"], "--geno", str(max(.2, a.geno)), "--mind", str(max(.2, a.mind)),
         "--make-bed", "--out", "loose")
     record("loose", inspect(a.out/"loose"))
-    run("--bfile", "loose", "--geno", "0.02", "--mind", "0.02", "--maf", "0.05",
-        "--hwe", "1e-6", "--make-bed", "--out", "qc")
+    run("--bfile", "loose", *settings["qc_args"], "--make-bed", "--out", "qc")
     record("strict", inspect(a.out/"qc"))
-    run("--bfile", "qc", "--indep-pairwise", "50", "5", "0.2", "--out", "ld")
-    run("--bfile","qc","--extract","ld.prune.in","--genome","--min","0.1875","--out","related")
+    run("--bfile", "qc", *settings["ld_args"], "--out", "ld")
     removed = set()
-    with (a.out/"related.genome").open() as pairs:
-        header = pairs.readline().split()
-        for line in pairs:
-            row = dict(zip(header,line.split()))
-            one, two = (row["FID1"],row["IID1"]), (row["FID2"],row["IID2"])
-            if float(row["PI_HAT"]) > 0.1875 and not removed.intersection((one,two)):
-                removed.add(two)
+    if settings["relatedness"] == "prune":
+        run("--bfile","qc","--extract","ld.prune.in","--genome","--min","0.1875","--out","related")
+        with (a.out/"related.genome").open() as pairs:
+            header = pairs.readline().split()
+            for line in pairs:
+                row = dict(zip(header,line.split()))
+                one, two = (row["FID1"],row["IID1"]), (row["FID2"],row["IID2"])
+                if float(row["PI_HAT"]) > 0.1875 and not removed.intersection((one,two)):
+                    removed.add(two)
     remove_args = []
     if removed:
         (a.out/"removed.tsv").write_text("".join(f"{f}\t{i}\n" for f,i in sorted(removed)))
@@ -273,6 +288,7 @@ def main(report, args=None):
             raise ValueError("Unexpected number of PCs; inspect structure.log")
         n = 1 + sum(1 for _ in f)
     record("pca",(n,len((a.out/"ld.prune.in").read_text().splitlines())))
+    report["phenotype_post_qc"] = check_phenotype(a.out/"unrelated.fam", a.model, a.pcs)
     phenotype_args = []
     if transform == "int":
         from phenotype import write_int

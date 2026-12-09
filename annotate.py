@@ -1,4 +1,5 @@
 """Distance-cluster significant PLINK/GEMMA SNPs and annotate local gene intervals."""
+from decimal import Decimal
 import argparse
 import csv
 import hashlib
@@ -68,13 +69,13 @@ def lead_regions(path, threshold, window):
         header = association_header(stream)
         if not {"CHR", "BP", "SNP"}.issubset(header):
             raise ValueError("Annotation needs CHR, BP and SNP columns")
-        for row, p in additive_records(stream, header):
+        for row, p in additive_records(stream, header, exact=True):
             if int(row["BP"]) < 1:
                 raise ValueError("Annotation uses 1-based positive coordinates")
             if row["SNP"] in seen:
                 raise ValueError("SNP IDs must be unique for lead selection")
             seen.add(row["SNP"])
-            if p is not None and p < threshold:
+            if p is not None and p < Decimal(str(threshold)):
                 significant[row["CHR"]].append(dict(snp=row["SNP"], bp=int(row["BP"]), p=p))
     regions = []
     for chrom, rows in sorted(significant.items()):
@@ -86,6 +87,9 @@ def lead_regions(path, threshold, window):
             blocks[-1].append(row)
         for block in blocks:
             lead = min(block, key=lambda r: (r["p"], r["bp"], r["snp"]))
+            for member in block:
+                value = member["p"]
+                member["p"] = str(value) if value and float(value) == 0 else float(value)
             regions.append(dict(chrom=chrom, lead=lead, start=block[0]["bp"],
                                 end=block[-1]["bp"], members=block))
     return regions

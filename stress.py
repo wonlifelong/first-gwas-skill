@@ -218,13 +218,13 @@ def association_evidence(path, markers=None):
         if "SNP" not in header:
             raise ValueError("Association evidence needs SNP IDs")
         seen = set()
-        for row, p in additive_records(stream, header):
+        for row, p in additive_records(stream, header, exact=True):
             marker = row["SNP"]
             if marker in seen:
                 raise ValueError(f"Ambiguous repeated SNP ID: {marker}")
             seen.add(marker)
             if markers is None or marker in markers:
-                records[marker] = dict(row, P=p)
+                records[marker] = dict(row, P=(str(p) if p and float(p) == 0 else float(p) if p is not None else None))
     if markers is not None and set(markers)-records.keys():
         raise ValueError("Candidate SNPs missing from association results: " +
                          ", ".join(sorted(set(markers)-records.keys())))

@@ -1,3 +1,58 @@
+## Agricultural GWAS configuration
+
+Use the explicit agriculture profile for diploid plant data encoded as 0/1/2
+allele counts. The legacy profile remains the default for existing commands.
+
+For a species with ten diploid autosomes, run a quantitative-trait LMM with:
+
+```bash
+python gwas.py --plink plink1.9 run --profile agriculture --chr-set 10 --bfile crop --model linear --backend gemma --gemma gemma --pcs 5 --threshold 1e-6 --out crop-lmm --json
+```
+
+Set chromosome count, PCs and significance threshold for the study. The example
+threshold is illustrative. The existing default threshold remains 5e-8.
+This implementation uses diploid calls and does not model polyploid allele dosage.
+
+The agriculture profile defaults to linear regression, disables HWE filtering
+and keeps related samples. Select --backend gemma for the existing centered-K
+mixed model. The PLINK backend uses PCs as fixed covariates and does not model
+kinship. GEMMA uses genome-wide K; LOCO remains outside this implementation.
+
+--chr-set N supplies no-x, no-y, no-xy and no-mt with the chromosome count at
+every PLINK stage. Use --allow-extra-chr for additional contig names, and verify
+consistent chromosome labels in downstream annotation. The agriculture profile
+does not apply the legacy --autosome filter.
+
+Both backends accept --geno, --mind and --maf. Defaults are .02, .02 and .05.
+Use --hwe P to enable HWE filtering explicitly; --hwe 0 disables it.
+The PLINK backend accepts --relatedness prune for the existing PI_HAT procedure.
+GEMMA retains QC samples and rejects an explicit prune request.
+Use --pheno traits.tsv --trait yield to select a phenotype by column name.
+The table must contain FID and IID; samples are matched by both IDs and aligned
+to genotype order. Duplicate IDs are rejected and unmatched samples become
+missing. The selected phenotype is copied into the new output directory.
+Without --pheno, FAM column six supplies the phenotype; -9 and NA are missing. Preflight checks
+finite values, phenotype variation, binary classes when requested, and sample
+count relative to PCs. The PLINK path repeats this check after QC.
+
+LD pruning accepts --ld-window (variant count), --ld-step (variant count) and
+--ld-r2. Defaults are 50, 5 and .2; choose them for the study's marker density
+and LD structure. These settings feed both PCA workflows.
+
+Slurm generation accepts and forwards the same profile, chromosome, QC and
+relatedness flags. Generated scripts require the Linux programs on the cluster.
+
+Reports include analysis_settings with the effective PLINK flags and kinship
+choice. Association ranking, annotation lead selection and plots preserve
+extremely small P values using decimal parsing. Audit and sensitivity JSON
+encode a positive P value below floating-point range as a string; ordinary
+P values remain numbers, and missing P values remain null.
+
+CI installs PLINK and GEMMA and exercises a synthetic plant fixture with
+chromosome 25, shuffled external phenotype IDs, and both analysis backends.
+Study-specific validation on real plant data and cluster execution remain
+necessary before interpreting research results.
+
 # First GWAS Skill
 
 [中文使用指南](QUICKSTART.md) · [English](README_EN.md) · [Repository overview](README.md)
@@ -63,7 +118,7 @@ Use `--plink /path/to/plink` before the subcommand if the executable is outside 
 
 For a real cohort, use `run --bfile PREFIX --model linear` for a quantitative phenotype, or `--model logistic` for a case–control phenotype. The automated runner takes its phenotype from the sixth FAM column. The quick start documents the route with a separate phenotype table. Use unique variant IDs before running LD pruning. Input audits report unmatched samples, unusable phenotypes, and, when supplied, rank or sample-count problems in the complete-case covariate matrix.
 
-The automated runner uses PCA-adjusted regression and human-style autosome and HWE filters. For plant panels, review the chromosome definitions and filtering rules before using the manual workflow. For related continuous-trait cohorts, the optional `run --backend gemma --model linear` backend computes a kinship matrix and runs a GEMMA LMM; see [English usage and limits](README_EN.md). The workflow counts additive test rows below the selected threshold; linked markers can contribute several rows for the same region. Windows smoke tests and GitHub Actions Linux demos have run for both models. The `slurm` command generates scripts tested with `bash -n`; submission to an actual scheduler remains untested.
+The legacy PLINK profile uses PCA-adjusted regression and human-style autosome and HWE filters. For plant panels, review the chromosome definitions and filtering rules before using the manual workflow. For related continuous-trait cohorts, the optional `run --backend gemma --model linear` backend computes a kinship matrix and runs a GEMMA LMM; see [English usage and limits](README_EN.md). The workflow counts additive test rows below the selected threshold; linked markers can contribute several rows for the same region. Windows smoke tests and GitHub Actions Linux demos have run for both models. The `slurm` command generates scripts tested with `bash -n`; submission to an actual scheduler remains untested.
 
 ## Plot your results
 

@@ -1,4 +1,5 @@
 """Read existing GWAS inputs, logs or association output and print JSON."""
+from decimal import Decimal
 import argparse
 from collections import Counter
 import json
@@ -140,17 +141,19 @@ def logs(args):
 def results(args):
     total = valid = hits = 0
     best = None
+    best_value = None
     with args.file.open(encoding="utf-8-sig") as stream:
         header = association_header(stream)
-        for row, value in additive_records(stream, header):
+        for row, value in additive_records(stream, header, exact=True):
             total += 1
             if value is None:
                 continue
             valid += 1
-            hits += value < args.threshold
-            if best is None or value < best["P"]:
+            hits += value < Decimal(str(args.threshold))
+            if best is None or value < best_value:
                 best = dict(row)
-                best["P"] = value
+                best_value = value
+                best["P"] = str(value) if value and float(value) == 0 else float(value)
     report = dict(source_format=getattr(header, "source_format", "plink"), add_tests=total, valid_tests=valid, missing_tests=total-valid,
                   threshold=args.threshold, significant_rows=hits if valid else None, top_hit=best)
     if not valid:
