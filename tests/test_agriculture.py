@@ -54,6 +54,8 @@ class AgricultureTests(unittest.TestCase):
                  patch("gwas.subprocess.run", side_effect=external):
                 gwas.main(report)
             self.assertEqual(report["genome_wide_sig_hits"], 1)
+            self.assertIn("retained", report["counts"])
+            self.assertNotIn("unrelated", report["counts"])
             self.assertTrue(all("--chr-set" in command for command in commands))
             self.assertTrue(all("--autosome" not in command and "--hwe" not in command
                                 and "--genome" not in command for command in commands))

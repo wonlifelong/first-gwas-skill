@@ -279,22 +279,23 @@ def main(report, args=None):
     if removed:
         (a.out/"removed.tsv").write_text("".join(f"{f}\t{i}\n" for f,i in sorted(removed)))
         remove_args = ["--remove","removed.tsv"]
-    run("--bfile","qc",*remove_args,"--make-bed","--out","unrelated")
-    record("unrelated",inspect(a.out/"unrelated"))
-    run("--bfile","unrelated","--extract","ld.prune.in","--pca",str(a.pcs),"--out","structure")
+    retained = "unrelated" if settings["relatedness"] == "prune" else "retained"
+    run("--bfile","qc",*remove_args,"--make-bed","--out",retained)
+    record(retained,inspect(a.out/retained))
+    run("--bfile",retained,"--extract","ld.prune.in","--pca",str(a.pcs),"--out","structure")
     with (a.out/"structure.eigenvec").open() as f:
         first = f.readline().split()
         if len(first) != a.pcs+2:
             raise ValueError("Unexpected number of PCs; inspect structure.log")
         n = 1 + sum(1 for _ in f)
     record("pca",(n,len((a.out/"ld.prune.in").read_text().splitlines())))
-    report["phenotype_post_qc"] = check_phenotype(a.out/"unrelated.fam", a.model, a.pcs)
+    report["phenotype_post_qc"] = check_phenotype(a.out/(retained+".fam"), a.model, a.pcs)
     phenotype_args = []
     if transform == "int":
         from phenotype import write_int
-        report["transform"] = write_int(a.out/"unrelated.fam", a.out/"phenotype.int.tsv")
+        report["transform"] = write_int(a.out/(retained+".fam"), a.out/"phenotype.int.tsv")
         phenotype_args = ["--pheno", "phenotype.int.tsv", "--pheno-name", "INT"]
-    run("--bfile","unrelated",*phenotype_args,"--covar","structure.eigenvec","--allow-no-sex",
+    run("--bfile",retained,*phenotype_args,"--covar","structure.eigenvec","--allow-no-sex",
         "--"+a.model,"hide-covar","--adjust","--out","association")
     logtext = (a.out/"association.log").read_text(errors="replace")
     match = re.search(r"lambda[^=\n]*=\s*([\d.eE+-]+)",logtext,re.I)

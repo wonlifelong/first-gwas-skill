@@ -43,12 +43,17 @@ def main():
     fam = [line.split() for line in plant.with_suffix(".fam").read_text().splitlines()]
     phenotypes.write_text("FID\tIID\tyield\n" + "".join(
         "\t".join([row[0], row[1], row[5]]) + "\n" for row in reversed(fam)))
+    # An ignored external table must fail: all FAM phenotypes are missing.
+    for row in fam:
+        row[5] = "-9"
+    plant.with_suffix(".fam").write_text("\n".join(" ".join(row) for row in fam) + "\n")
     plant_report = json.loads(run(
         "gwas.py", "--plink", "plink1.9", "run", "--bfile", plant,
         "--profile", "agriculture", "--chr-set", "25", "--pheno", phenotypes,
         "--trait", "yield", "--pcs", "3", "--ld-window", "40", "--ld-step", "4",
         "--ld-r2", ".3", "--out", root/"plant-plink", "--json"))
     assert plant_report["status"] == "success"
+    assert "retained" in plant_report["counts"] and "unrelated" not in plant_report["counts"]
     assert plant_report["analysis_settings"]["relatedness"] == "keep"
     plant_log = (root/"plant-plink"/"loose.log").read_text()
     assert "--chr-set 25" in plant_log and "--autosome" not in plant_log
