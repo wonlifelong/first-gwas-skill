@@ -24,6 +24,9 @@ def add_slurm_parser(sub):
     p.add_argument("--transform", choices=["none", "int"], default="none")
     from agricultural import add_options
     add_options(p)
+    p.add_argument("--covar")
+    p.add_argument("--covar-cols", nargs="+")
+    p.add_argument("--alpha", type=float, default=.05)
     p.add_argument("--pheno", help="Absolute POSIX phenotype table on the cluster")
     p.add_argument("--trait")
     p.add_argument("--pcs", type=int, default=10)
@@ -48,6 +51,12 @@ def generate_slurm(a):
         raise ValueError("--pheno and --trait must be supplied together")
     if a.pheno and (not a.pheno.startswith("/") or any(c in a.pheno for c in "\r\n\0")):
         raise ValueError("--pheno must be an absolute POSIX path")
+    if bool(a.covar) != bool(a.covar_cols):
+        raise ValueError("--covar and --covar-cols must be supplied together")
+    if a.covar and (not a.covar.startswith("/") or any(c in a.covar for c in "\r\n\0")):
+        raise ValueError("--covar must be an absolute POSIX path")
+    if not 0 < a.alpha < 1:
+        raise ValueError("--alpha must be between 0 and 1")
     logdir = a.log_dir or a.run_out+".logs"
     for value in (a.bfile, a.workdir, a.run_out, logdir):
         if not value.startswith("/") or any(c in value for c in "\r\n\0"):
@@ -70,10 +79,12 @@ def generate_slurm(a):
                "--threads", str(a.cpus), "--pcs", str(a.pcs), "--threshold", str(a.threshold), "--json"]
     from agricultural import configure
     configure(a)
-    for name in ("profile", "chr_set", "geno", "mind", "maf", "hwe", "relatedness", "ld_window", "ld_step", "ld_r2", "pheno", "trait"):
+    for name in ("profile", "chr_set", "geno", "mind", "maf", "hwe", "relatedness", "ld_window", "ld_step", "ld_r2", "pheno", "trait", "covar", "alpha"):
         value = getattr(a, name, None)
         if value is not None:
             command.extend(["--" + name.replace("_", "-"), str(value)])
+    if a.covar_cols:
+        command.extend(["--covar-cols", *a.covar_cols])
     if a.allow_extra_chr:
         command.append("--allow-extra-chr")
     lines = ["#!/usr/bin/env bash", f"#SBATCH --job-name={a.job_name}",

@@ -177,6 +177,8 @@ def main():
     result_parser = commands.add_parser("results")
     result_parser.add_argument("file", type=Path)
     result_parser.add_argument("--threshold", type=float, default=DEFAULT_THRESHOLD)
+    result_parser.add_argument("--adjust-out", type=Path)
+    result_parser.add_argument("--alpha", type=float, default=.05)
     result_parser.set_defaults(handler=results)
     args = parser.parse_args()
     try:
@@ -185,6 +187,9 @@ def main():
         if args.command == "results" and not 0 < args.threshold <= 1:
             raise ValueError("--threshold must be in (0, 1]")
         report = {"status": "success", **args.handler(args)}
+        if args.command == "results" and args.adjust_out:
+            from multiple_testing import adjust
+            report["multiple_testing"] = adjust(args.file, args.adjust_out, args.alpha)
         print(json.dumps(report, allow_nan=False))
     except (ValueError, OSError) as error:
         print(json.dumps(dict(status="error", error=str(error))))

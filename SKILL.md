@@ -28,6 +28,12 @@ workspace and use public or synthetic data for shared troubleshooting.
 
 `--geno`、`--mind`、`--maf` 和 LD 剪枝参数按材料及标记密度设置。LD 窗口和步长均以位点数计，参数为 `--ld-window`、`--ld-step`、`--ld-r2`。显著性阈值用 `--threshold` 明确记录；示例阈值仅用于演示。GFF/GTF 注释需与关联结果使用同一组装版本和染色体名称。
 
+外部协变量使用 `--covar covariates.tsv --covar-cols batch_B age`。分类变量预先编码为 k−1 个指示列并记录参照水平；缺失协变量的材料会在质控和 PCA 前排除。检查排除数量、保留 ID 和最终设计矩阵的秩。
+
+每次分析输出 `association.corrected.tsv`，包含 Bonferroni 和 BH 校正值。`--alpha` 控制校正后的判定水平。校正范围为本次分析全部有效 ADD 检验，多性状间的联合校正需另行定义；避免用 top-hit 子集代替完整检验集。
+
+区域图使用 `plot.py regional`，读取关联表及同一研究群体计算的 PLINK LD 表，以先导 SNP 的 r² 着色，缺失 LD 显示为灰色。可叠加 GFF/GTF 基因轨道，组装版本通过 `--build` 记录。根据表型完整性和家系编码核对 LD 样本范围。
+
 Slurm 生成器支持相同的农业参数。核对生成脚本中的服务器路径、软件命令和资源设置后，按用户授权提交。完整命令见 README 的 Agricultural GWAS configuration。
 
 ## 服务器报错处理

@@ -43,6 +43,10 @@ def main():
     fam = [line.split() for line in plant.with_suffix(".fam").read_text().splitlines()]
     phenotypes.write_text("FID\tIID\tyield\n" + "".join(
         "\t".join([row[0], row[1], row[5]]) + "\n" for row in reversed(fam)))
+    covariates = root / "plant-covariates.tsv"
+    covariates.write_text("FID\tIID\tbatch\n" + "".join(
+        "\t".join([row[0], row[1], "NA" if i == 0 else str(i % 2)]) + "\n"
+        for i, row in reversed(list(enumerate(fam)))))
     # An ignored external table must fail: all FAM phenotypes are missing.
     for row in fam:
         row[5] = "-9"
@@ -50,7 +54,7 @@ def main():
     plant_report = json.loads(run(
         "gwas.py", "--plink", "plink1.9", "run", "--bfile", plant,
         "--profile", "agriculture", "--chr-set", "25", "--pheno", phenotypes,
-        "--trait", "yield", "--pcs", "3", "--ld-window", "40", "--ld-step", "4",
+        "--trait", "yield", "--covar", covariates, "--covar-cols", "batch", "--pcs", "3", "--ld-window", "40", "--ld-step", "4",
         "--ld-r2", ".3", "--out", root/"plant-plink", "--json"))
     assert plant_report["status"] == "success"
     assert "retained" in plant_report["counts"] and "unrelated" not in plant_report["counts"]
@@ -58,6 +62,9 @@ def main():
     plant_log = (root/"plant-plink"/"loose.log").read_text()
     assert "--chr-set 25" in plant_log and "--autosome" not in plant_log
     assert not (root/"plant-plink"/"removed.tsv").exists()
+    assert plant_report["covariate_samples"]["excluded"] == 1
+    assert Path(plant_report["artifacts"]["corrected"]).is_file()
+    assert "batch" in Path(plant_report["artifacts"]["covariates"]).read_text().splitlines()[0]
     original = source.with_suffix('.fam').read_bytes()
     transformed = json.loads(run('gwas.py', '--plink', 'plink1.9', 'run', '--bfile', source,
                                  '--out', root/'int-demo', '--model', 'linear', '--pcs', 3,
@@ -76,7 +83,7 @@ def main():
     association = Path(transformed['artifacts']['association'])
     if shutil.which('gemma'):
         report = json.loads(run('gwas.py', '--plink', 'plink1.9', 'run', '--bfile', plant, '--profile', 'agriculture', '--chr-set', '25',
-                                '--pheno', phenotypes, '--trait', 'yield',
+                                '--pheno', phenotypes, '--trait', 'yield', '--covar', covariates, '--covar-cols', 'batch',
                                 '--out', root/'gemma-demo', '--model', 'linear', '--pcs', 3,
                                 '--backend', 'gemma', '--transform', 'int', '--json'))
         assert report['status'] == 'success' and report['backend'] == 'gemma'
@@ -97,6 +104,16 @@ def main():
     run('annotate.py', '--input', association, '--annotation', annotation, '--threshold', '.5',
         '--build', 'synthetic-only', '--out', root/'annotation-demo')
     assert json.loads((root/'annotation-demo'/'annotation.json').read_text())['region_count'] > 0
+    lead = plant_report["top_hit"]["SNP"]
+    subprocess.run(["plink1.9", "--bfile", str(root/"plant-plink"/"retained"),
+                    "--chr-set", "25", "no-x", "no-y", "no-xy", "no-mt",
+                    "--r2", "--ld-snp", lead, "--ld-window", "999999",
+                    "--ld-window-kb", "250", "--ld-window-r2", "0",
+                    "--out", str(root/"region")], check=True)
+    run("plot.py", "regional", "--input", plant_report["artifacts"]["association"],
+        "--ld", root/"region.ld", "--lead", lead, "--build", "synthetic-only",
+        "--annotation", annotation, "--threshold", ".05", "--out", root/"regional.png")
+    assert json.loads((root/"regional.png.json").read_text())["sources"]["ld"]["sha256"]
     run('gwas.py', 'slurm', '--bfile', '/cluster/cohort', '--workdir', '/cluster/toolkit',
         '--run-out', '/cluster/results/new', '--samples', '240', '--snps', '1200',
         '--out', root/'job.sbatch', '--json')

@@ -1,6 +1,5 @@
 """PLINK QC/PCA followed by a centered GEMMA kinship matrix and Wald LMM."""
 import json
-import math
 import os
 from pathlib import Path
 import shutil
@@ -26,6 +25,9 @@ def run_gemma(a, report, plink, plink_version):
     settings = configure(a)
     report["analysis_settings"] = settings
     input_phenotype_args = write_external_phenotypes(external_phenotypes(a), out)
+    import covariates
+    covariate_table = covariates.load(a)
+    keep_args = covariates.keep_samples(covariate_table, Path(source+".fam"), out, report)
     commands = []
     def run(stage, command):
         if command[0] == plink:
@@ -41,7 +43,7 @@ def run_gemma(a, report, plink, plink_version):
             raise ValueError(f"{stage} exited {proc.returncode}; see {log}")
     run("gemma-version", [executable, "-h"])
     qc = str(out/"qc")
-    run("qc", [plink, "--bfile", source, *input_phenotype_args, *settings["filter_args"], *settings["qc_args"],
+    run("qc", [plink, "--bfile", source, *input_phenotype_args, *keep_args, *settings["filter_args"], *settings["qc_args"],
                "--threads", str(a.threads), "--make-bed", "--out", qc])
     counts = inspect(qc)
     report["counts"]["input"] = dict(zip(("samples", "variants"), inspect(source)))
@@ -73,23 +75,10 @@ def run_gemma(a, report, plink, plink_version):
     run("ld", [plink, "--bfile", qc, *settings["ld_args"], "--out", str(out/"ld")])
     run("pca", [plink, "--bfile", qc, "--extract", str(out/"ld.prune.in"),
                 "--pca", str(a.pcs), "--out", str(out/"structure")])
-    pcs = {}
-    for line in (out/"structure.eigenvec").read_text().splitlines():
-        fields = line.split()
-        if len(fields) != a.pcs+2 or tuple(fields[:2]) in pcs:
-            raise ValueError("Invalid PCA row or duplicate sample")
-        numbers = [float(v) for v in fields[2:]]
-        if not all(math.isfinite(v) for v in numbers):
-            raise ValueError("Nonfinite PCA coordinate")
-        pcs[tuple(fields[:2])] = numbers
-    if set(pcs) != {key for key, _ in rows}:
-        raise ValueError("PCA and QC FAM sample IDs differ")
-    from audit import dependent_covariates
-    if dependent_covariates([f"PC{i+1}" for i in range(a.pcs)],
-                            [pcs[key] for (key, _), value in zip(rows, values) if value is not None]):
-        raise ValueError("Dependent PCs in complete phenotype samples")
+    _, covar_names, matrix = covariates.design(a, out/"qc.fam", out/"structure.eigenvec", covariate_table)
     covar = out/"gemma.covariates.txt"
-    covar.write_text("".join(" ".join(map(str, [1., *pcs[key]]))+"\n" for key, _ in rows), encoding="utf-8")
+    covar.write_text("".join(" ".join(map(str, [1., *matrix[key]]))+"\n" for key, _ in rows), encoding="utf-8")
+    report["covariate_columns"] = covar_names
     run("kinship", [executable, "-bfile", qc, "-gk", "1", "-outdir", str(out), "-o", "kinship"])
     kinship = out/"kinship.cXX.txt"
     if not kinship.is_file():
@@ -97,12 +86,15 @@ def run_gemma(a, report, plink, plink_version):
     run("association", [executable, "-bfile", qc, "-k", str(kinship), "-c", str(covar),
                         "-lmm", "1", "-outdir", str(out), "-o", "association"])
     result = out/"association.assoc.txt"
+    from multiple_testing import adjust
+    report["multiple_testing"] = adjust(result, out/"association.corrected.tsv", getattr(a, "alpha", .05))
+    report["artifacts"]["corrected"] = report["multiple_testing"]["output"]
     header, ranked, hits = summarize_association(result, a.threshold)
     (out/"top20.tsv").write_text("\n".join("\t".join(row) for row in [header, *ranked])+"\n", encoding="utf-8")
     (out/"counts.tsv").write_text("stage\tsamples\tvariants\n"+"".join(
         f"{stage}\t{c['samples']}\t{c['variants']}\n" for stage, c in report["counts"].items()), encoding="utf-8")
     report.update(top_hit=dict(zip(header, ranked[0])), genome_wide_sig_hits=hits,
-                  model="GEMMA univariate LMM Wald, centered K + intercept + PCs",
+                  model="GEMMA univariate LMM Wald, centered K + intercept + covariates",
                   kinship_method="gk 1; genome-wide (not LOCO)")
     for name, path in (("association", result), ("top20", out/"top20.tsv"),
                        ("counts", out/"counts.tsv"), ("kinship", kinship),

@@ -158,11 +158,14 @@ def parse_args():
         s.add_argument("--model", choices=["linear", "logistic"], default=None)
         from agricultural import add_options
         add_options(s)
+        s.add_argument("--alpha", type=float, default=.05)
         s.add_argument("--pcs", type=int, default=10)
         s.add_argument("--threshold", type=float, default=DEFAULT_THRESHOLD,
                        help="Count additive tests with P below this value (default: %(default)g)")
         if name == "run":
             s.add_argument("--bfile", required=True, help="BED/BIM/FAM prefix; phenotype in FAM column 6")
+            s.add_argument("--covar", type=Path)
+            s.add_argument("--covar-cols", nargs="+")
             s.add_argument("--pheno", type=Path)
             s.add_argument("--trait", help="Named column in the FID/IID phenotype table")
             s.add_argument("--transform", choices=["none", "int"], default="none")
@@ -202,6 +205,10 @@ def main(report, args=None):
         raise ValueError("--threshold must be in (0, 1]")
     from agricultural import configure, check_phenotype, external_phenotypes, write_external_phenotypes
     settings = configure(a)
+    if not 0 < a.alpha < 1:
+        raise ValueError("--alpha must be between 0 and 1")
+    import covariates
+    covariate_table = covariates.load(a)
     report["analysis_settings"] = settings
     report["threshold"] = a.threshold
     report["transform"] = dict(method=transform, enabled=transform != "none")
@@ -218,7 +225,14 @@ def main(report, args=None):
         source = str(Path(a.bfile).resolve())
         counts = inspect(source)
         phenotype_rows = external_phenotypes(a)
-        report["phenotype_preflight"] = check_phenotype(Path(source + ".fam"), a.model, a.pcs, phenotype_rows)
+        checked_rows = phenotype_rows
+        if covariate_table is not None:
+            from phenotype import fam_phenotypes
+            checked_rows = [(key, value) for key, value in
+                            (phenotype_rows if phenotype_rows is not None else fam_phenotypes(Path(source + ".fam")))
+                            if key in covariate_table]
+        report["phenotype_preflight"] = check_phenotype(
+            Path(source + ".fam"), a.model, a.pcs + len(getattr(a, "covar_cols", None) or []), checked_rows)
     if getattr(a, "backend", "plink") == "gemma":
         from gemma_backend import run_gemma
         run_gemma(a, report, exe, version)
@@ -257,9 +271,11 @@ def main(report, args=None):
         run(*args, "--seed", "251", "--make-bed", "--out", "demo")
         source = "demo"
         counts = inspect(a.out/source)
+    keep_args = covariates.keep_samples(
+        covariate_table, Path(source + ".fam"), a.out, report) if a.command == "run" else []
     record("input", counts)
     run("--bfile", source, *input_phenotype_args, "--missing", "--out", "baseline")
-    run("--bfile", source, *input_phenotype_args, *settings["filter_args"], "--geno", str(max(.2, a.geno)), "--mind", str(max(.2, a.mind)),
+    run("--bfile", source, *input_phenotype_args, *keep_args, *settings["filter_args"], "--geno", str(max(.2, a.geno)), "--mind", str(max(.2, a.mind)),
         "--make-bed", "--out", "loose")
     record("loose", inspect(a.out/"loose"))
     run("--bfile", "loose", *settings["qc_args"], "--make-bed", "--out", "qc")
@@ -295,13 +311,21 @@ def main(report, args=None):
         from phenotype import write_int
         report["transform"] = write_int(a.out/(retained+".fam"), a.out/"phenotype.int.tsv")
         phenotype_args = ["--pheno", "phenotype.int.tsv", "--pheno-name", "INT"]
-    run("--bfile",retained,*phenotype_args,"--covar","structure.eigenvec","--allow-no-sex",
+    covar_path = "structure.eigenvec"
+    if covariate_table is not None:
+        covar_path = covariates.write_plink(a, a.out/(retained+".fam"),
+                                            a.out/"structure.eigenvec", covariate_table, a.out).name
+        report["artifacts"]["covariates"] = str((a.out/covar_path).resolve())
+    run("--bfile",retained,*phenotype_args,"--covar",covar_path,"--allow-no-sex",
         "--"+a.model,"hide-covar","--adjust","--out","association")
     logtext = (a.out/"association.log").read_text(errors="replace")
     match = re.search(r"lambda[^=\n]*=\s*([\d.eE+-]+)",logtext,re.I)
     if match:
         report["lambda_gc"] = float(match.group(1).rstrip("."))
     result = a.out/("association.assoc."+a.model)
+    from multiple_testing import adjust
+    report["multiple_testing"] = adjust(result, a.out/"association.corrected.tsv", a.alpha)
+    report["artifacts"]["corrected"] = report["multiple_testing"]["output"]
     header, ranked, hits = summarize_association(result, a.threshold)
     (a.out/"top20.tsv").write_text("\n".join("\t".join(r) for r in [header,*ranked])+"\n")
     report["top_hit"] = dict(zip(header, ranked[0]))

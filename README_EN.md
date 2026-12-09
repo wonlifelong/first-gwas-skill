@@ -53,6 +53,51 @@ chromosome 25, shuffled external phenotype IDs, and both analysis backends.
 Study-specific validation on real plant data and cluster execution remain
 necessary before interpreting research results.
 
+## Covariates, multiple testing and regional LD
+
+Add numeric covariates with --covar covariates.tsv --covar-cols batch_B age.
+The table needs FID and IID. Encode categorical factors as k-1 indicator columns
+with a declared reference category; numeric category codes are treated as
+continuous values. Missing covariates (NA, dot, blank or -9) exclude a sample
+before QC and PCA. The report records excluded counts, and covariates.keep.tsv
+records retained IDs. Complete phenotype samples must support a full-rank
+intercept + PCs + external covariates design with residual degrees of freedom.
+Both PLINK and GEMMA align the combined matrix to retained genotype order.
+The input tables are preserved. Slurm forwards the same flags.
+
+Each run writes association.corrected.tsv with P_BONFERRONI and P_BH.
+Corrections cover all valid additive tests in that analysis, including zero
+P values and excluding missing tests. --alpha defaults to .05. Correction hits
+use adjusted P <= alpha. The existing --threshold count uses raw P < threshold.
+The report records the number of tests, missing tests, alpha and Bonferroni raw
+cutoff. BH control depends on its statistical assumptions about the tests.
+For an existing full association table:
+
+```bash
+python audit.py results association.assoc.linear --adjust-out corrected.tsv --alpha .05
+```
+
+Use all tests from one analysis; a top-hit subset gives a different testing
+family. Corrections are per analysis, not pooled across multiple traits.
+
+Generate lead-SNP r2 from the same retained panel used for association.
+For a ten-chromosome diploid species, with rs123 as the lead:
+
+```bash
+plink1.9 --bfile crop-lmm/qc --chr-set 10 no-x no-y no-xy no-mt --r2 --ld-snp rs123 --ld-window 999999 --ld-window-kb 250 --ld-window-r2 0 --out lead-ld
+python plot.py regional --input crop-lmm/association.assoc.txt --ld lead-ld.ld --lead rs123 --window-bp 250000 --annotation genes.gff3 --build assembly-v1 --threshold 1e-6 --out region.png
+```
+
+For the PLINK agriculture workflow use its retained prefix as the LD input.
+For exact complete-case LD, restrict the panel to samples used by the
+association model. PLINK LD uses founders; check pedigree coding when selecting
+the LD panel. The regional plot checks SNP coordinates against the LD table and
+shows unavailable r2 in gray. The lead is marked with a star. GFF/GTF gene
+tracks are optional. Exact chromosome labels and matching genome assembly are
+required; the tool does not infer chromosome aliases or perform liftover.
+Source hashes, chosen region and declared assembly are saved in the figure
+sidecar. A physical window and LD colors do not establish causal variants.
+
 # First GWAS Skill — English guide
 
 [中文使用指南](QUICKSTART.md) · [Repository overview](README.md) · [English](README_EN.md)
