@@ -311,3 +311,24 @@ See [README_EN.md](README_EN.md) for continuous-phenotype skewness/kurtosis and
 outlier auditing, opt-in Blom INT, native GEMMA Wald result compatibility,
 physical-distance lead regions and GFF3/GTF gene annotation, and Slurm generation.
 The default PLINK commands and non-commercial terms remain unchanged.
+
+### Reproducible public plant regression benchmark
+
+Run `python tests/benchmark_public_maize.py` to download the two public GAPIT maize
+teaching inputs from commit `ddf839ada45b668d821a8e324d477f7fc54a6e71`, verify their
+SHA-256 checksums, and rebuild all 279 sample rows, PC1 tertile labels, ear heights,
+and three candidate genotypes. An independent full dummy-variable OLS/HC1
+calculation checks the sensitivity model's effect and standard error (relative
+tolerance 1e-9, absolute tolerance 1e-10), with complete counts 273, 268 and 274.
+For offline runs, supply `--source-dir PATH` containing both original files.
+Linux CI runs this benchmark on Python 3.10 and 3.12. This validates data handling
+and candidate-model calculations; the PC1 tertiles are not independent biological
+validation, and this benchmark does not compare GEMMA against a published GWAS.
+
+Multiple-testing corrections use a temporary SQLite database in the output
+folder, so full result rows and duplicate identities do not accumulate in Python
+memory. Allow disk space for the database, sorting and staged output. Publication
+uses a same-filesystem hard link after successful writing and flushing; filesystems
+without hard-link support fail without publishing a partial output. Existing
+outputs are never overwritten. Regional LD input must contain a pair involving
+the requested lead SNP; missing R2 values remain unavailable.

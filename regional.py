@@ -60,6 +60,8 @@ def read_region(args):
                 raise ValueError("LD r2 must be finite and between 0 and 1")
             if other in region:
                 ld[other] = value
+    if not seen:
+        raise ValueError("LD table contains no pairs involving the lead SNP")
     return region, ld, chrom, low, high
 
 

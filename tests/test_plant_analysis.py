@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 
 import covariates
 import multiple_testing
@@ -111,3 +112,66 @@ class PlantAnalysisTests(unittest.TestCase):
         metadata = json.loads(Path(str(output)+".json").read_text())
         self.assertEqual(set(metadata["sources"]), {"input", "ld", "annotation"})
         self.assertGreater(output.stat().st_size, 1000)
+
+    def test_failed_write_leaves_no_output_and_can_retry(self):
+        source, output = self.root/"assoc", self.root/"adjusted"
+        source.write_text("SNP TEST P\na ADD .01\nb ADD .2\n")
+        real_writer = csv.writer
+        class FailingWriter:
+            def __init__(self, *args, **kwargs):
+                self.writer = real_writer(*args, **kwargs)
+                self.count = 0
+            def writerow(self, row):
+                self.count += 1
+                if self.count == 2:
+                    raise OSError("simulated disk failure")
+                self.writer.writerow(row)
+        with patch.object(multiple_testing.csv, "writer", FailingWriter):
+            with self.assertRaises(OSError):
+                multiple_testing.adjust(source, output)
+        self.assertFalse(output.exists())
+        self.assertFalse(list(self.root.glob(".correction-*")))
+        self.assertEqual(multiple_testing.adjust(source, output)["valid_tests"], 2)
+
+    def test_correction_disk_duplicates_and_numeric_order(self):
+        source, output = self.root/"assoc", self.root/"adjusted"
+        source.write_text("SNP TEST P\na ADD .1\nb ADD .09\nc ADD 0\nd ADD 1e-500\ne ADD .10\n")
+        multiple_testing.adjust(source, output)
+        with output.open() as stream:
+            rows = list(csv.DictReader(stream, delimiter="\t"))
+        self.assertEqual([Decimal(row["P_BH"]) for row in rows],
+                         [Decimal(".1"), Decimal(".1"), Decimal(0), Decimal("2.5e-500"), Decimal(".1")])
+        source.write_text("SNP TEST P\na ADD .1\na ADD .2\n")
+        with self.assertRaisesRegex(ValueError, "[Dd]uplicate"):
+            multiple_testing.adjust(source, self.root/"duplicate")
+
+    def test_keep_covariates_ignores_replaced_fam_phenotype(self):
+        fam = self.root/"input.fam"
+        fam.write_text("F a 0 0 0 inf\nF b 0 0 0 invalid\n")
+        report = {}
+        covariates.keep_samples({("F", "a"): [1.]}, fam, self.root, report)
+        self.assertEqual(report["covariate_samples"]["retained"], 1)
+        fam.write_text("F a 0 0 0 1\nF a 0 0 0 2\n")
+        with self.assertRaises(ValueError):
+            covariates.keep_samples({("F", "a"): [1.]}, fam, self.root, {})
+
+    def test_regional_rejects_unrelated_or_empty_ld(self):
+        args = self.region_args()
+        header = "CHR_A BP_A SNP_A CHR_B BP_B SNP_B R2\n"
+        for body in ("", "2 50 x 2 60 y .8\n"):
+            args.ld.write_text(header + body)
+            with self.assertRaisesRegex(ValueError, "no pairs"):
+                regional.read_region(args)
+
+    def test_correction_publication_race_preserves_existing_file(self):
+        source, output = self.root/"assoc", self.root/"adjusted"
+        source.write_text("SNP TEST P\na ADD .01\n")
+        real_link = multiple_testing.os.link
+        def competing_output(staged, target):
+            target.write_text("another run")
+            return real_link(staged, target)
+        with patch.object(multiple_testing.os, "link", competing_output):
+            with self.assertRaises(FileExistsError):
+                multiple_testing.adjust(source, output)
+        self.assertEqual(output.read_text(), "another run")
+        self.assertFalse(list(self.root.glob(".correction-*")))

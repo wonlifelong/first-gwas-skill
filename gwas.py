@@ -79,9 +79,10 @@ def association_header(stream):
     return header
 
 
-def additive_records(stream, header, exact=False):
+def additive_records(stream, header, exact=False, seen=None):
     """Yield validated ADD rows and P values, retaining missing tests as None."""
-    seen = {}
+    if seen is None:
+        seen = {}
     identity = [field for field in ("CHR", "BP", "SNP", "TEST") if field in header]
     for number, line in enumerate(stream, 2):
         fields = line.split()

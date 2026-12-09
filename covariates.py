@@ -28,7 +28,16 @@ def load(args):
 def keep_samples(table, fam, output, report):
     if table is None:
         return []
-    keys = [key for key, _ in fam_phenotypes(fam)]
+    keys = []
+    seen = set()
+    with fam.open() as stream:
+        for line in stream:
+            fields = line.split()
+            key = tuple(fields[:2])
+            if len(fields) != 6 or key in seen:
+                raise ValueError("Invalid FAM row or duplicate sample")
+            seen.add(key)
+            keys.append(key)
     selected = [key for key in keys if key in table]
     if not selected:
         raise ValueError("No genotype samples with complete external covariates")

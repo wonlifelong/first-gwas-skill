@@ -54,3 +54,6 @@ jobs:
 
       - name: Test INT, GEMMA, annotation and Slurm end to end
         run: python tests/smoke_extensions.py "$RUNNER_TEMP"
+
+      - name: Verify pinned public maize data and independent HC1 estimates
+        run: python tests/benchmark_public_maize.py
