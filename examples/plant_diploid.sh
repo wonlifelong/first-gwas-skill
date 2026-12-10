@@ -48,7 +48,11 @@ run_plink --bfile qc --extract ld.prune.in --pca 3 header tabs --out pcs
 "$python" "$repo/audit.py" inputs --bfile qc --pheno traits.tsv --trait height --model linear --covar pcs.eigenvec --covar-cols PC1 PC2 PC3 > covariate_audit.json
 "$python" "$repo/plot.py" pca --input pcs.eigenvec --out pca.png
 printf '%s\n' 'Review preflight.json, covariate_audit.json, missingness logs and PCA.' 'Read docs/PLANT_GWAS.md model review. Type RUN_LINEAR to approve this synthetic analysis.'
-read -r approval
+if ! read -r approval; then
+    echo "Stopped before association: no model approval"
+    exit 3
+fi
+approval="${approval%$'\r'}"
 [[ "$approval" == RUN_LINEAR ]] || { echo 'Stopped before association'; exit 3; }
 run_plink --bfile qc --pheno traits.tsv --pheno-name height --covar pcs.eigenvec --covar-name PC1 PC2 PC3 --linear hide-covar --out height
 # Prespecified family: all QC markers for this one synthetic phenotype.

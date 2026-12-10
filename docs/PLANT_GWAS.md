@@ -14,7 +14,7 @@
 
 主要输出包括 versions.txt、preflight.json、missing.*、qc_missing.*、ld.prune.in、pcs.eigenvec、covariate_audit.json、height.assoc.linear、threshold.txt、results.json 及三张图。预检中的生物学元数据均为声明。输入错误中止流程，人工拒绝退出码为 3。
 
-2026-12-10 核验记录：已对照现有 audit.py、plot.py 参数和 PLINK 1.9 官方输入、转换文档检查命令。已在获准的本机环境确认 PLINK 1.9.0-b.7.7（22 Oct 2024），染色体 25 测试和 linear/logistic demo 通过。完整 Bash 教学流程由 Linux CI 验证。脚本会在运行时检查 PLINK 1.9 版本并记录 Python 和绘图依赖版本。本次没有实测显著位点数或生成的图像结论。
+2026-12-10 核验记录：已对照现有 audit.py、plot.py 参数和 PLINK 1.9 官方输入、转换文档检查命令。已在获准的本机环境确认 PLINK 1.9.0-b.7.7（22 Oct 2024），染色体 25 测试和 linear/logistic demo 通过。完整合成教学流程已在本机 GNU Bash 5.3.15 与该 PLINK 版本运行通过，得到 1000 个有效检验及 PCA、Manhattan、QQ 图；Linux CI 状态需另行核对。脚本会在运行时检查 PLINK 1.9 版本并记录 Python 和绘图依赖版本。产物存在和检验数已核对，图像的科学解释仍需人工审阅。
 
 参考 [PLINK 输入](https://www.cog-genomics.org/plink/1.9/input)、[数据转换](https://www.cog-genomics.org/plink/1.9/data)、[LD pruning](https://www.cog-genomics.org/plink/1.9/ld)。
 
