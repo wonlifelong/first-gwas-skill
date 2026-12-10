@@ -161,9 +161,21 @@ python3 "$dest/gwas.py" demo --model linear --threshold 0.01 --out first-demo --
 
 Use `--plink /path/to/plink` before the subcommand if the executable is outside your PATH. Each run needs a new output directory. The JSON report records status and output paths; `counts.tsv` records sample and variant counts by stage.
 
-For a real cohort, use `run --bfile PREFIX --model linear` for a quantitative phenotype, or `--model logistic` for a case–control phenotype. The automated runner takes its phenotype from the sixth FAM column. The quick start documents the route with a separate phenotype table. Use unique variant IDs before running LD pruning. Input audits report unmatched samples, unusable phenotypes, and, when supplied, rank or sample-count problems in the complete-case covariate matrix.
+After the species and study-design review in [WORKFLOW.md](WORKFLOW.md), an eligible real cohort can use `run --bfile PREFIX --model linear` for a quantitative phenotype, or `--model logistic` for a case–control phenotype. The automated runner takes its phenotype from the sixth FAM column. The quick start documents the route with a separate phenotype table. Use unique variant IDs before running LD pruning. Input audits report unmatched samples, unusable phenotypes, and, when supplied, rank or sample-count problems in the complete-case covariate matrix.
 
 The legacy PLINK profile uses PCA-adjusted regression and human-style autosome and HWE filters. For plant panels, review the chromosome definitions and filtering rules before using the manual workflow. For related continuous-trait cohorts, the optional `run --backend gemma --model linear` backend computes a kinship matrix and runs a GEMMA LMM; see [English usage and limits](README_EN.md). The workflow counts additive test rows below the selected threshold; linked markers can contribute several rows for the same region. Windows smoke tests and GitHub Actions Linux demos have run for both models. The `slurm` command generates scripts tested with `bash -n`; submission to an actual scheduler remains untested.
+
+For plant studies, first establish ploidy, assembly and chromosome labels, mating system, population structure, kinship, environmental effects, and the phenotype observation unit. Agents should inspect available metadata and ask for missing facts before starting conversion, QC or the default automated runner. Record biological metadata as declarations with their sources. Read-only checks can proceed while model-critical information is unresolved.
+
+```bash
+python3 plant_preflight.py --bfile cohort --json
+```
+
+Supply confirmed metadata through the options listed by `plant_preflight.py --help`. Exit 0 means the input checks passed; inspect `method_warnings` and `unverified` before choosing a model. Selfing and inbred panels need study-specific HWE and LD decisions. Related quantitative-trait panels may require GEMMA or an appropriate GAPIT model. Clonal replicates and multi-environment observations require an explicit sampling unit and treatment of environmental and repeated effects. The [workflow decision table](WORKFLOW.md) gives the conditions and actions.
+
+Use the [diploid plant guide](docs/PLANT_GWAS.md) and `bash examples/plant_diploid.sh NEW_OUTPUT_DIRECTORY` for the synthetic teaching workflow. It carries chromosome parameters through each PLINK step and pauses for model review before association. The guide records the current execution-validation limits. The bundled maize candidate table remains useful for the sensitivity examples below.
+
+Report four separate conclusions: valid input structure, successful execution, model suitability for the design, and biological interpretation supported by evidence. Logs and exit codes establish execution; model diagnostics and design evidence establish suitability; LD, matched annotation and independent replication inform biological interpretation. Select the multiple-testing family and threshold explicitly for plant analyses.
 
 ## Plot your results
 

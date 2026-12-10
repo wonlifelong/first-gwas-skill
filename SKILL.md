@@ -36,6 +36,10 @@ workspace and use public or synthetic data for shared troubleshooting.
 
 Slurm 生成器支持相同的农业参数。核对生成脚本中的服务器路径、软件命令和资源设置后，按用户授权提交。完整命令见 README 的 Agricultural GWAS configuration。
 
+在启动真实数据分析前，先读 [全流程参考](WORKFLOW.md) 的研究设计与路线表。植物项目优先确认倍性、参考组装和染色体标签、繁殖方式、群体结构、亲缘、环境及表型的观测单位。逐项记录证据来源；用户声明保留为声明。关键信息缺失时，集中询问缺失项，期间可做只读格式检查和日志检查，暂停 VCF 转换、筛选与自动 run，直到能确定参数和模型。
+
+植物三件套可先执行 `python3 plant_preflight.py --bfile cohort --json`，随后把已确认的物种、组装、倍性和染色体信息通过对应参数补入。退出码 0 表示输入检查通过，仍需阅读 method_warnings 和 unverified。多倍体剂量、克隆重复、多环境重复或相关家系不能仅凭格式检查转入普通回归。具体判断条件见 WORKFLOW.md；可执行二倍体教学路线见 [植物指南](docs/PLANT_GWAS.md)。
+
 ## 服务器报错处理
 
 用户给出失败目录时，先确认原命令、运行目录、PLINK 版本和出错阶段。把本 SKILL.md 所在目录当作工具目录，把用户数据目录当作工作目录；使用脚本绝对路径，避免切换目录后破坏输入文件的相对路径。
@@ -100,7 +104,7 @@ plink --bfile cohort --missing --out baseline
 
 ## 4. 关联：调整群体差异后，哪些位点与表型相关？
 
-以下为自有数据的命令模板。qc 是最终基因型前缀。trait.txt 表头为 FID IID trait，covar.txt 表头为 FID IID C1 C2，C1、C2 仅用于演示。根据研究设计确定实际协变量和结构维数。
+以下为已完成设计审查的数据命令模板；植物命令还需在每一步传入经确认的物种染色体参数。qc 是最终基因型前缀。trait.txt 表头为 FID IID trait，covar.txt 表头为 FID IID C1 C2，C1、C2 仅用于演示。根据研究设计确定实际协变量和结构维数。
 
 ~~~bash
 plink --bfile qc --pheno trait.txt --pheno-name trait --covar covar.txt --covar-name C1,C2 --logistic hide-covar --out case_control
@@ -111,7 +115,7 @@ plink --bfile qc --pheno trait.txt --pheno-name trait --covar covar.txt --covar-
 
 ## 5. 交付与解读
 
-输出质控前后计数表、模型和协变量说明、逐位点结果、Manhattan 图和 QQ 图。前者显示信号在染色体上的位置，后者比较实际与期望的 P 值分布。QQ 图整体偏离时复核群体结构、亲缘与批次。写明多重检验阈值及理由。相邻显著位点可能反映同一关联信号；定位致因变异或基因还需要独立证据。教学数据没有显著结果也应如实呈现。
+按 WORKFLOW.md 的四层证据分别报告格式、运行、模型与生物学解释的状态。输出质控前后计数表、模型和协变量说明、逐位点结果、Manhattan 图和 QQ 图。前者显示信号在染色体上的位置，后者比较实际与期望的 P 值分布。QQ 图整体偏离时复核群体结构、亲缘与批次。写明多重检验阈值及理由。相邻显著位点可能反映同一关联信号；定位致因变异或基因还需要独立证据。教学数据没有显著结果也应如实呈现。
 
 来源：[Marees 教程及原始脚本](https://github.com/MareesAT/GWA_tutorial) · [配套论文](https://pubmed.ncbi.nlm.nih.gov/29484742/) · [PLINK 1.9](https://www.cog-genomics.org/plink/1.9/) · [Book Distiller](https://github.com/firstsun-dev/skills/tree/main/custom/basic/book-distiller)
 
@@ -129,7 +133,7 @@ plink --bfile qc --pheno trait.txt --pheno-name trait --covar covar.txt --covar-
 
 ## 智能体读取报告的顺序
 
-有终端权限时，对真实数据先运行 check，再根据表型选择一条 run 命令。下面假定当前目录含 gwas.py，cohort 为三件套前缀，plink 位于 PATH。自定义程序路径时，把 --plink /实际路径/plink 放在子命令前。服务器没有智能体时，由用户运行命令，再将 JSON 交给本地 AI。报告里的服务器路径只有在对应服务器上才能打开。
+有终端权限时，对真实数据先运行 check，并完成物种与设计审查；只有模型、染色体参数和筛选规则均适用时，才选择 run 命令。植物项目按植物指南逐步执行并在关联前审查模型。下面假定当前目录含 gwas.py，cohort 为三件套前缀，plink 位于 PATH。自定义程序路径时，把 --plink /实际路径/plink 放在子命令前。服务器没有智能体时，由用户运行命令，再将 JSON 交给本地 AI。报告里的服务器路径只有在对应服务器上才能打开。
 
 ~~~bash
 python3 gwas.py check --bfile cohort --json

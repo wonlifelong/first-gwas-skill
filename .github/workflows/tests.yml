@@ -24,6 +24,9 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y plink1.9 gemma
       - name: Run regression tests
+        env:
+          PLINK: plink1.9
+          REQUIRE_PLINK: "1"
         run: python -m unittest discover -s tests -v
       - name: Run PLINK demos
         run: |
@@ -57,3 +60,24 @@ jobs:
 
       - name: Verify pinned public maize data and independent HC1 estimates
         run: python tests/benchmark_public_maize.py
+
+      - name: Run synthetic diploid plant teaching workflow
+        env:
+          PLINK: plink1.9
+          PYTHON: python
+        run: |
+          bash -n examples/plant_diploid.sh
+          bash examples/plant_diploid.sh "$RUNNER_TEMP/plant-teaching" <<'REVIEW'
+          RUN_LINEAR
+          REVIEW
+          python - "$RUNNER_TEMP/plant-teaching" <<'PY'
+          import json
+          import sys
+          from pathlib import Path
+          root = Path(sys.argv[1])
+          report = json.loads((root / "results.json").read_text())
+          assert report["status"] == "success" and report["valid_tests"] > 0
+          assert report["threshold"] == float((root / "threshold.txt").read_text())
+          for name in ("pca.png", "manhattan.png", "qq.png"):
+              assert (root / name).stat().st_size > 0
+          PY
