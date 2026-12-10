@@ -14,7 +14,11 @@ MAX_PARTIAL_LEVERAGE = 0.2
 
 
 def fit(groups, dosage, trait):
-    """Group-adjusted additive regression with an HC1 standard error."""
+    """Group-adjusted HC1 regression with asymptotic normal inference.
+
+    HC1 is a sandwich variance estimate: n - groups - 1 is the residual
+    df used in its scaling, not an exact Student-t reference distribution.
+    """
     raw_dosage = dosage
     genotype_counts = [int(np.count_nonzero(dosage == value)) for value in (0, 1, 2)]
     dosage = dosage.astype(float, copy=True)
@@ -43,6 +47,8 @@ def fit(groups, dosage, trait):
     if information <= 0:
         return dict(result, status="no_within_group_variation")
     beta = float(dosage @ trait / information)
+    if not math.isfinite(beta):
+        return dict(result, status="non_finite_fit")
     alt_carriers = int(np.count_nonzero(informative & (raw_dosage > 0)))
     ref_carriers = int(np.count_nonzero(informative & (raw_dosage < 2)))
     leverage = float(np.max(dosage ** 2) / information)
@@ -55,6 +61,8 @@ def fit(groups, dosage, trait):
     residual = trait - beta * dosage
     score = dosage * residual
     se = math.sqrt(float(score @ score) * n / (n - len(levels) - 1)) / information
+    if not math.isfinite(beta) or not math.isfinite(se):
+        return dict(result, beta=None, status="non_finite_fit")
     if se <= 0:
         return dict(result, status="zero_standard_error")
     return dict(result, status="ok", beta=beta, se=se,
@@ -79,10 +87,12 @@ def audit(groups, outcome, dosage, draws, seed):
         interaction.update(status="not_estimable", reason="groups_without_complete_samples",
                            missing_groups=missing_groups, wald=None, df=None, p=None)
     comparisons = {}
-    for group in sorted(set(groups)):
+    levels = sorted(set(groups))
+    streams = np.random.SeedSequence(seed).spawn(len(levels))
+    for group, stream in zip(levels, streams):
         keep = groups != group
         n_keep = int(keep.sum())
-        rng = np.random.default_rng(seed)
+        rng = np.random.default_rng(stream)
         random_runs = []
         for _ in range(draws):
             index = rng.choice(len(groups), n_keep, replace=False)
@@ -130,7 +140,14 @@ def test_interaction(groups, dosage, outcome):
                           for item in estimates.values()]) * n / (n - 2 * len(estimates))
     differences = betas[1:] - betas[0]
     covariance = np.diag(variances[1:]) + variances[0]
-    wald = max(0.0, float(differences @ np.linalg.solve(covariance, differences)))
+    if not np.isfinite(covariance).all():
+        return dict(result, status="unstable_covariance")
+    try:
+        wald = float(differences @ np.linalg.solve(covariance, differences))
+    except np.linalg.LinAlgError:
+        return dict(result, status="unstable_covariance")
+    if not math.isfinite(wald) or wald < 0:
+        return dict(result, status="unstable_covariance")
     return dict(result, status="ok", wald=wald, df=df, p=chi_square_sf(wald, df))
 
 
@@ -192,33 +209,71 @@ def simulate(path):
             writer.writerow([f"line_{index:04d}", group, value, *counts])
 
 
+def association_evidence(path, markers=None):
+    """Validate upstream results; summary tables cannot refit kinship models."""
+    from gwas import association_header, additive_records
+    records = {}
+    with path.open(encoding="utf-8-sig") as stream:
+        header = association_header(stream)
+        if "SNP" not in header:
+            raise ValueError("Association evidence needs SNP IDs")
+        seen = set()
+        for row, p in additive_records(stream, header, exact=True):
+            marker = row["SNP"]
+            if marker in seen:
+                raise ValueError(f"Ambiguous repeated SNP ID: {marker}")
+            seen.add(marker)
+            if markers is None or marker in markers:
+                records[marker] = dict(row, P=(str(p) if p and float(p) == 0 else float(p) if p is not None else None))
+    if markers is not None and set(markers)-records.keys():
+        raise ValueError("Candidate SNPs missing from association results: " +
+                         ", ".join(sorted(set(markers)-records.keys())))
+    if not records:
+        raise ValueError("No association records")
+    return dict(source_format=getattr(header, "source_format", "plink"), records=records,
+                interpretation="Upstream evidence only; HC1 sensitivity does not refit LMM "
+                "or verify allele orientation, phenotype scale or original covariates")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    source = parser.add_mutually_exclusive_group(required=True)
+    source = parser.add_mutually_exclusive_group()
     source.add_argument("--input", type=Path)
     source.add_argument("--simulate", type=Path)
+    parser.add_argument("--association", type=Path, help="PLINK or GEMMA Wald evidence table")
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--draws", type=int, default=100)
     parser.add_argument("--seed", type=int, default=2026)
     args = parser.parse_args()
+    if not (args.input or args.simulate or args.association):
+        parser.error("Supply --input, --simulate or --association")
     if args.draws < 1 or args.seed < 0:
         parser.error("draws must be positive and seed must be nonnegative")
     try:
-        source_path = args.input or args.simulate
+        source_path = args.input or args.simulate or args.association
         if args.out.resolve() == source_path.resolve():
             raise ValueError("Input CSV and output JSON must use different paths")
         if args.out.exists() or args.out.is_symlink():
             raise FileExistsError(f"Output path already exists: {args.out}")
+        if args.association and args.out.resolve() == args.association.resolve():
+            raise ValueError("Association input and output must use different paths")
+        if args.association and not (args.input or args.simulate):
+            evidence = association_evidence(args.association)
+            with args.out.open("x", encoding="utf-8") as stream:
+                json.dump(dict(status="success", association=evidence), stream, indent=2, allow_nan=False)
+            return
         if args.simulate:
             simulate(args.simulate)
         groups, outcome, loci = read_input(source_path)
         results = {name: audit(groups, outcome, dosage, args.draws, args.seed)
                    for name, dosage in loci.items()}
+        evidence = association_evidence(args.association, loci) if args.association else None
         adjust_interactions(results)
         estimable = sum(locus["full"]["beta"] is not None for locus in results.values())
         inferential = sum(locus["full"]["status"] == "ok" for locus in results.values())
         report = json.dumps({"status": "success" if estimable else "error",
                              "error": None if estimable else "No estimable candidate effects",
+                             "association": evidence,
                              "total_loci": len(results), "estimable_loci": estimable,
                              "inferential_loci": inferential,
                              "draws": args.draws, "seed": args.seed,

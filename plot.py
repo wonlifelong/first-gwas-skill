@@ -24,7 +24,7 @@ def association(path):
         header = association_header(stream)
         if not {"CHR", "BP", "SNP"}.issubset(header):
             raise ValueError("Association table needs CHR, BP, SNP, TEST and P")
-        for row, p in additive_records(stream, header):
+        for row, p in additive_records(stream, header, exact=True):
             if p is None:
                 skipped += 1
                 continue
@@ -44,11 +44,16 @@ def qq_messages(count):
     return messages
 
 
-def association_plot(args):
+def association_plot(args, metadata=None):
     rows, skipped = association(args.input)
     p = np.array([row[2] for row in rows])
     zero_count = int((p == 0).sum())
-    observed = -np.log10(np.maximum(p, np.nextafter(0., 1.)))
+    if metadata is not None:
+        metadata["association_counts"] = {
+            "valid_additive_tests": len(rows), "missing_p": skipped, "zero_p": zero_count}
+        if args.kind == "qq":
+            metadata["warnings"] = qq_messages(len(rows))
+    observed = np.array([-float(value.log10()) if value else -math.log10(np.nextafter(0., 1.)) for value in p])
     fig, ax = plt.subplots(figsize=(10, 5), layout="constrained")
     if args.kind == "qq":
         expected = -np.log10((np.arange(len(p)) + .5) / len(p))
@@ -94,9 +99,11 @@ def file_digest(path):
 
 def provenance(args):
     sources = {"input": {"name": args.input.name, "sha256": file_digest(args.input)}}
-    if getattr(args, "groups", None):
-        sources["groups"] = {"name": args.groups.name, "sha256": file_digest(args.groups)}
-    parameters = {key: value for key, value in vars(args).items()
+    for key in ("groups", "ld", "annotation"):
+        source = getattr(args, key, None)
+        if source:
+            sources[key] = {"name": source.name, "sha256": file_digest(source)}
+    parameters = {key: (value.name if isinstance(value, Path) else value) for key, value in vars(args).items()
                   if key not in {"input", "out", "groups"}}
     command = ["python", "plot.py", args.kind, "--input", args.input.name,
                "--out", args.out.name]
@@ -114,7 +121,7 @@ def provenance(args):
         "plot_script_sha256": file_digest(Path(__file__)),
         "helper_script_sha256": {
             name: file_digest(Path(__file__).with_name(name))
-            for name in ("gwas.py", "audit.py", "stress.py")
+            for name in ("gwas.py", "audit.py", "stress.py", "regional.py", "annotate.py")
         },
         "model_description_source": "user supplied; upstream model not independently verified",
     }
@@ -234,15 +241,21 @@ def sensitivity_plot(args):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="kind", required=True)
-    for kind in ("manhattan", "qq", "pca", "genotype", "sensitivity"):
+    for kind in ("manhattan", "qq", "pca", "genotype", "sensitivity", "regional"):
         command = commands.add_parser(kind)
         command.add_argument("--input", type=Path, required=True)
         command.add_argument("--out", type=Path, required=True, help="New PNG, PDF or SVG file")
         command.add_argument("--title")
         command.add_argument("--model-description", default="unspecified",
                              help="Optional description of the upstream analysis for provenance")
-        if kind == "manhattan":
+        if kind in {"manhattan", "regional"}:
             command.add_argument("--threshold", type=float, required=True)
+        if kind == "regional":
+            command.add_argument("--ld", type=Path, required=True)
+            command.add_argument("--lead", required=True)
+            command.add_argument("--window-bp", type=int, default=250000)
+            command.add_argument("--annotation", type=Path)
+            command.add_argument("--build", required=True)
         if kind == "pca":
             command.add_argument("--groups", type=Path, help="Whitespace/TSV table with FID IID group")
             command.add_argument("--x-pc", type=int, default=1)
@@ -251,6 +264,7 @@ def main():
             command.add_argument("--marker", required=True)
             command.add_argument("--trait-label", default="Trait")
     args = parser.parse_args()
+    fig = None
     try:
         if args.out.suffix.lower() not in {".png", ".pdf", ".svg"}:
             raise ValueError("Output extension must be PNG, PDF or SVG")
@@ -259,23 +273,18 @@ def main():
         sidecar = Path(str(args.out) + ".json")
         if sidecar.exists():
             raise ValueError("Provenance file already exists; choose a new filename")
-        if args.kind == "manhattan" and not 0 < args.threshold <= 1:
+        if args.kind in {"manhattan", "regional"} and not 0 < args.threshold <= 1:
             raise ValueError("Threshold must be in (0, 1]")
         if args.kind == "pca" and (min(args.x_pc, args.y_pc) < 1 or args.x_pc == args.y_pc):
             raise ValueError("Choose two distinct positive PC numbers")
-        handlers = {"manhattan": association_plot, "qq": association_plot,
+        from regional import plot_region
+        handlers = {"regional": plot_region,"manhattan": association_plot, "qq": association_plot,
                     "pca": pca_plot, "genotype": genotype_plot, "sensitivity": sensitivity_plot}
         metadata = provenance(args)
-        fig = handlers[args.kind](args)
+        fig = (association_plot(args, metadata) if args.kind in {"manhattan", "qq"}
+               else handlers[args.kind](args))
         if provenance(args)["sources"] != metadata["sources"]:
             raise ValueError("Input changed while plotting; rerun with stable input files")
-        if args.kind in {"manhattan", "qq"}:
-            rows, skipped = association(args.input)
-            metadata["association_counts"] = {
-                "valid_additive_tests": len(rows), "missing_p": skipped,
-                "zero_p": sum(row[2] == 0 for row in rows)}
-        if args.kind == "qq":
-            metadata["warnings"] = qq_messages(len(rows))
         args.out.parent.mkdir(parents=True, exist_ok=True)
         created = []
         try:
@@ -291,10 +300,11 @@ def main():
             for path in created:
                 path.unlink()
             raise
-        finally:
-            plt.close(fig)
     except (ValueError, OSError, KeyError, TypeError) as error:
         parser.exit(1, f"Error: {error}\n")
+    finally:
+        if fig is not None:
+            plt.close(fig)
 
 
 if __name__ == "__main__":

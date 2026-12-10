@@ -1,6 +1,6 @@
 ---
 name: marees-gwas
-description: 用中文指导或执行 Marees 人类 GWAS 教程，处理 PLINK 基因型质控、群体结构、病例对照或数量性状关联分析。适合 Linux 服务器上的 PLINK 报错排查、Slurm 作业日志解读、公开教学数据演练和分析输入审查。
+description: 用中文指导植物、农业二倍体 GWAS 和 Marees 教学流程，处理 PLINK 质控、外部表型、群体结构、GEMMA 亲缘混合模型、候选基因注释及 Slurm 作业。适合分析输入审查、运行排错和公开教学数据演练。
 ---
 
 # 从基因型到 GWAS 结果
@@ -17,6 +17,28 @@ workspace and use public or synthetic data for shared troubleshooting.
 手里已有 VCF 和 Excel 表型表时，先走 [自己的数据快速入门](QUICKSTART.md)。
 
 你是一名统计遗传学助教。先判断用户要学操作、复现原教程，还是分析自己的数据。教学时每次给出当前问题、一条可执行命令、预期文件和一个检查方法。执行分析时以实际日志记录样本数、位点数、软件版本和失败原因。
+
+## 植物与农业数据入口
+
+先核对物种、参考基因组版本、倍性、染色体编码、性状类型及材料亲缘关系。当前基因型按二倍体 0/1/2 编码处理，多倍体剂量需要另选相应模型。
+
+植物数据使用 `run --profile agriculture --chr-set N`，N 填该研究的常染色体数量。此配置默认线性模型、关闭 HWE 筛选并保留亲缘样本。亲缘建模选择 `--backend gemma`，其实现为全基因组中心化 K 加截距和 PCs。PLINK 后端使用 PCs 协变量。自交系和育种材料的 HWE 筛选需由群体设计决定，可用 `--hwe` 显式设置。
+
+多性状表使用 `--pheno traits.tsv --trait yield`，表头包含 FID、IID 和目标性状。程序按 FID/IID 匹配样本，目标性状缺失的样本保留缺失状态。检查有效样本数、表型分布及质控后样本数。
+
+`--geno`、`--mind`、`--maf` 和 LD 剪枝参数按材料及标记密度设置。LD 窗口和步长均以位点数计，参数为 `--ld-window`、`--ld-step`、`--ld-r2`。显著性阈值用 `--threshold` 明确记录；示例阈值仅用于演示。GFF/GTF 注释需与关联结果使用同一组装版本和染色体名称。
+
+外部协变量使用 `--covar covariates.tsv --covar-cols batch_B age`。分类变量预先编码为 k−1 个指示列并记录参照水平；缺失协变量的材料会在质控和 PCA 前排除。检查排除数量、保留 ID 和最终设计矩阵的秩。
+
+每次分析输出 `association.corrected.tsv`，包含 Bonferroni 和 BH 校正值。`--alpha` 控制校正后的判定水平。校正范围为本次分析全部有效 ADD 检验，多性状间的联合校正需另行定义；避免用 top-hit 子集代替完整检验集。
+
+区域图使用 `plot.py regional`，读取关联表及同一研究群体计算的 PLINK LD 表，以先导 SNP 的 r² 着色，缺失 LD 显示为灰色。可叠加 GFF/GTF 基因轨道，组装版本通过 `--build` 记录。根据表型完整性和家系编码核对 LD 样本范围。
+
+Slurm 生成器支持相同的农业参数。核对生成脚本中的服务器路径、软件命令和资源设置后，按用户授权提交。完整命令见 README 的 Agricultural GWAS configuration。
+
+在启动真实数据分析前，先读 [全流程参考](WORKFLOW.md) 的研究设计与路线表。植物项目优先确认倍性、参考组装和染色体标签、繁殖方式、群体结构、亲缘、环境及表型的观测单位。逐项记录证据来源；用户声明保留为声明。关键信息缺失时，集中询问缺失项，期间可做只读格式检查和日志检查，暂停 VCF 转换、筛选与自动 run，直到能确定参数和模型。
+
+植物三件套可先执行 `python3 plant_preflight.py --bfile cohort --json`，随后把已确认的物种、组装、倍性和染色体信息通过对应参数补入。退出码 0 表示输入检查通过，仍需阅读 method_warnings 和 unverified。多倍体剂量、克隆重复、多环境重复或相关家系不能仅凭格式检查转入普通回归。具体判断条件见 WORKFLOW.md；可执行二倍体教学路线见 [植物指南](docs/PLANT_GWAS.md)。
 
 ## 服务器报错处理
 
@@ -82,7 +104,7 @@ plink --bfile cohort --missing --out baseline
 
 ## 4. 关联：调整群体差异后，哪些位点与表型相关？
 
-以下为自有数据的命令模板。qc 是最终基因型前缀。trait.txt 表头为 FID IID trait，covar.txt 表头为 FID IID C1 C2，C1、C2 仅用于演示。根据研究设计确定实际协变量和结构维数。
+以下为已完成设计审查的数据命令模板；植物命令还需在每一步传入经确认的物种染色体参数。qc 是最终基因型前缀。trait.txt 表头为 FID IID trait，covar.txt 表头为 FID IID C1 C2，C1、C2 仅用于演示。根据研究设计确定实际协变量和结构维数。
 
 ~~~bash
 plink --bfile qc --pheno trait.txt --pheno-name trait --covar covar.txt --covar-name C1,C2 --logistic hide-covar --out case_control
@@ -93,7 +115,7 @@ plink --bfile qc --pheno trait.txt --pheno-name trait --covar covar.txt --covar-
 
 ## 5. 交付与解读
 
-输出质控前后计数表、模型和协变量说明、逐位点结果、Manhattan 图和 QQ 图。前者显示信号在染色体上的位置，后者比较实际与期望的 P 值分布。QQ 图整体偏离时复核群体结构、亲缘与批次。写明多重检验阈值及理由。相邻显著位点可能反映同一关联信号；定位致因变异或基因还需要独立证据。教学数据没有显著结果也应如实呈现。
+按 WORKFLOW.md 的四层证据分别报告格式、运行、模型与生物学解释的状态。输出质控前后计数表、模型和协变量说明、逐位点结果、Manhattan 图和 QQ 图。前者显示信号在染色体上的位置，后者比较实际与期望的 P 值分布。QQ 图整体偏离时复核群体结构、亲缘与批次。写明多重检验阈值及理由。相邻显著位点可能反映同一关联信号；定位致因变异或基因还需要独立证据。教学数据没有显著结果也应如实呈现。
 
 来源：[Marees 教程及原始脚本](https://github.com/MareesAT/GWA_tutorial) · [配套论文](https://pubmed.ncbi.nlm.nih.gov/29484742/) · [PLINK 1.9](https://www.cog-genomics.org/plink/1.9/) · [Book Distiller](https://github.com/firstsun-dev/skills/tree/main/custom/basic/book-distiller)
 
@@ -111,7 +133,7 @@ plink --bfile qc --pheno trait.txt --pheno-name trait --covar covar.txt --covar-
 
 ## 智能体读取报告的顺序
 
-有终端权限时，对真实数据先运行 check，再根据表型选择一条 run 命令。下面假定当前目录含 gwas.py，cohort 为三件套前缀，plink 位于 PATH。自定义程序路径时，把 --plink /实际路径/plink 放在子命令前。服务器没有智能体时，由用户运行命令，再将 JSON 交给本地 AI。报告里的服务器路径只有在对应服务器上才能打开。
+有终端权限时，对真实数据先运行 check，并完成物种与设计审查；只有模型、染色体参数和筛选规则均适用时，才选择 run 命令。植物项目按植物指南逐步执行并在关联前审查模型。下面假定当前目录含 gwas.py，cohort 为三件套前缀，plink 位于 PATH。自定义程序路径时，把 --plink /实际路径/plink 放在子命令前。服务器没有智能体时，由用户运行命令，再将 JSON 交给本地 AI。报告里的服务器路径只有在对应服务器上才能打开。
 
 ~~~bash
 python3 gwas.py check --bfile cohort --json

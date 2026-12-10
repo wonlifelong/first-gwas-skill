@@ -9,17 +9,24 @@ jobs:
   linux:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.10", "3.12"]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
-          python-version: "3.12"
+          python-version: ${{ matrix.python-version }}
       - name: Install dependencies
         run: |
           python -m pip install numpy matplotlib
           sudo apt-get update
-          sudo apt-get install -y plink1.9
+          sudo apt-get install -y plink1.9 gemma
       - name: Run regression tests
+        env:
+          PLINK: plink1.9
+          REQUIRE_PLINK: "1"
         run: python -m unittest discover -s tests -v
       - name: Run PLINK demos
         run: |
@@ -47,3 +54,30 @@ jobs:
           python stress.py --input maize.csv --draws 100 --out "$RUNNER_TEMP/maize.json"
           python plot.py genotype --input maize.csv --marker PZB00859.1 --trait-label "Ear height" --out "$RUNNER_TEMP/genotype.png"
           python plot.py sensitivity --input "$RUNNER_TEMP/maize.json" --marker PZB00859.1 --trait-label "Ear height" --out "$RUNNER_TEMP/sensitivity.png"
+
+      - name: Test INT, GEMMA, annotation and Slurm end to end
+        run: python tests/smoke_extensions.py "$RUNNER_TEMP"
+
+      - name: Verify pinned public maize data and independent HC1 estimates
+        run: python tests/benchmark_public_maize.py
+
+      - name: Run synthetic diploid plant teaching workflow
+        env:
+          PLINK: plink1.9
+          PYTHON: python
+        run: |
+          bash -n examples/plant_diploid.sh
+          bash examples/plant_diploid.sh "$RUNNER_TEMP/plant-teaching" <<'REVIEW'
+          RUN_LINEAR
+          REVIEW
+          python - "$RUNNER_TEMP/plant-teaching" <<'PY'
+          import json
+          import sys
+          from pathlib import Path
+          root = Path(sys.argv[1])
+          report = json.loads((root / "results.json").read_text())
+          assert report["status"] == "success" and report["valid_tests"] > 0
+          assert report["threshold"] == float((root / "threshold.txt").read_text())
+          for name in ("pca.png", "manhattan.png", "qq.png"):
+              assert (root / name).stat().st_size > 0
+          PY

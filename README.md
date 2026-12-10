@@ -1,4 +1,106 @@
+## Agricultural GWAS configuration
+
+Use the explicit agriculture profile for diploid plant data encoded as 0/1/2
+allele counts. The legacy profile remains the default for existing commands.
+
+For a species with ten diploid autosomes, run a quantitative-trait LMM with:
+
+```bash
+python gwas.py --plink plink1.9 run --profile agriculture --chr-set 10 --bfile crop --model linear --backend gemma --gemma gemma --pcs 5 --threshold 1e-6 --out crop-lmm --json
+```
+
+Set chromosome count, PCs and significance threshold for the study. The example
+threshold is illustrative. The existing default threshold remains 5e-8.
+This implementation uses diploid calls and does not model polyploid allele dosage.
+
+The agriculture profile defaults to linear regression, disables HWE filtering
+and keeps related samples. Select --backend gemma for the existing centered-K
+mixed model. The PLINK backend uses PCs as fixed covariates and does not model
+kinship. GEMMA uses genome-wide K; LOCO remains outside this implementation.
+
+--chr-set N supplies no-x, no-y, no-xy and no-mt with the chromosome count at
+every PLINK stage. Use --allow-extra-chr for additional contig names, and verify
+consistent chromosome labels in downstream annotation. The agriculture profile
+does not apply the legacy --autosome filter.
+
+Both backends accept --geno, --mind and --maf. Defaults are .02, .02 and .05.
+Use --hwe P to enable HWE filtering explicitly; --hwe 0 disables it.
+The PLINK backend accepts --relatedness prune for the existing PI_HAT procedure.
+GEMMA retains QC samples and rejects an explicit prune request.
+Use --pheno traits.tsv --trait yield to select a phenotype by column name.
+The table must contain FID and IID; samples are matched by both IDs and aligned
+to genotype order. Duplicate IDs are rejected and unmatched samples become
+missing. The selected phenotype is copied into the new output directory.
+Without --pheno, FAM column six supplies the phenotype; -9 and NA are missing. Preflight checks
+finite values, phenotype variation, binary classes when requested, and sample
+count relative to PCs. The PLINK path repeats this check after QC.
+
+LD pruning accepts --ld-window (variant count), --ld-step (variant count) and
+--ld-r2. Defaults are 50, 5 and .2; choose them for the study's marker density
+and LD structure. These settings feed both PCA workflows.
+
+Slurm generation accepts and forwards the same profile, chromosome, QC and
+relatedness flags. Generated scripts require the Linux programs on the cluster.
+
+Reports include analysis_settings with the effective PLINK flags and kinship
+choice. Association ranking, annotation lead selection and plots preserve
+extremely small P values using decimal parsing. Audit and sensitivity JSON
+encode a positive P value below floating-point range as a string; ordinary
+P values remain numbers, and missing P values remain null.
+
+CI installs PLINK and GEMMA and exercises a synthetic plant fixture with
+chromosome 25, shuffled external phenotype IDs, and both analysis backends.
+Study-specific validation on real plant data and cluster execution remain
+necessary before interpreting research results.
+
+## Covariates, multiple testing and regional LD
+
+Add numeric covariates with --covar covariates.tsv --covar-cols batch_B age.
+The table needs FID and IID. Encode categorical factors as k-1 indicator columns
+with a declared reference category; numeric category codes are treated as
+continuous values. Missing covariates (NA, dot, blank or -9) exclude a sample
+before QC and PCA. The report records excluded counts, and covariates.keep.tsv
+records retained IDs. Complete phenotype samples must support a full-rank
+intercept + PCs + external covariates design with residual degrees of freedom.
+Both PLINK and GEMMA align the combined matrix to retained genotype order.
+The input tables are preserved. Slurm forwards the same flags.
+
+Each run writes association.corrected.tsv with P_BONFERRONI and P_BH.
+Corrections cover all valid additive tests in that analysis, including zero
+P values and excluding missing tests. --alpha defaults to .05. Correction hits
+use adjusted P <= alpha. The existing --threshold count uses raw P < threshold.
+The report records the number of tests, missing tests, alpha and Bonferroni raw
+cutoff. BH control depends on its statistical assumptions about the tests.
+For an existing full association table:
+
+```bash
+python audit.py results association.assoc.linear --adjust-out corrected.tsv --alpha .05
+```
+
+Use all tests from one analysis; a top-hit subset gives a different testing
+family. Corrections are per analysis, not pooled across multiple traits.
+
+Generate lead-SNP r2 from the same retained panel used for association.
+For a ten-chromosome diploid species, with rs123 as the lead:
+
+```bash
+plink1.9 --bfile crop-lmm/qc --chr-set 10 no-x no-y no-xy no-mt --r2 --ld-snp rs123 --ld-window 999999 --ld-window-kb 250 --ld-window-r2 0 --out lead-ld
+python plot.py regional --input crop-lmm/association.assoc.txt --ld lead-ld.ld --lead rs123 --window-bp 250000 --annotation genes.gff3 --build assembly-v1 --threshold 1e-6 --out region.png
+```
+
+For the PLINK agriculture workflow use its retained prefix as the LD input.
+For exact complete-case LD, restrict the panel to samples used by the
+association model. PLINK LD uses founders; check pedigree coding when selecting
+the LD panel. The regional plot checks SNP coordinates against the LD table and
+shows unavailable r2 in gray. The lead is marked with a star. GFF/GTF gene
+tracks are optional. Exact chromosome labels and matching genome assembly are
+required; the tool does not infer chromosome aliases or perform liftover.
+Source hashes, chosen region and declared assembly are saved in the figure
+sidecar. A physical window and LD colors do not establish causal variants.
+
 # First GWAS Skill
+
+[中文使用指南](QUICKSTART.md) · [English](README_EN.md) · [Repository overview](README.md)
 
 A Chinese-language skill and command-line toolkit for learning, running, and troubleshooting a first genome-wide association study (GWAS). It checks inputs and existing results, runs a baseline PLINK 1.9 workflow, and shows how candidate SNP estimates change when a group is left out.
 
@@ -59,9 +161,21 @@ python3 "$dest/gwas.py" demo --model linear --threshold 0.01 --out first-demo --
 
 Use `--plink /path/to/plink` before the subcommand if the executable is outside your PATH. Each run needs a new output directory. The JSON report records status and output paths; `counts.tsv` records sample and variant counts by stage.
 
-For a real cohort, use `run --bfile PREFIX --model linear` for a quantitative phenotype, or `--model logistic` for a case–control phenotype. The automated runner takes its phenotype from the sixth FAM column. The quick start documents the route with a separate phenotype table. Use unique variant IDs before running LD pruning. Input audits report unmatched samples, unusable phenotypes, and, when supplied, rank or sample-count problems in the complete-case covariate matrix.
+After the species and study-design review in [WORKFLOW.md](WORKFLOW.md), an eligible real cohort can use `run --bfile PREFIX --model linear` for a quantitative phenotype, or `--model logistic` for a case–control phenotype. The automated runner takes its phenotype from the sixth FAM column. The quick start documents the route with a separate phenotype table. Use unique variant IDs before running LD pruning. Input audits report unmatched samples, unusable phenotypes, and, when supplied, rank or sample-count problems in the complete-case covariate matrix.
 
-The automated runner uses PCA-adjusted regression and human-style autosome and HWE filters. For plant panels, review the chromosome definitions and filtering rules before using the manual workflow. A panel with related lines may need a kinship-aware model. The workflow counts additive test rows below the selected threshold; linked markers can contribute several rows for the same region. Windows smoke tests and GitHub Actions Linux demos have run for both models. Slurm has yet to be tested end to end.
+The legacy PLINK profile uses PCA-adjusted regression and human-style autosome and HWE filters. For plant panels, review the chromosome definitions and filtering rules before using the manual workflow. For related continuous-trait cohorts, the optional `run --backend gemma --model linear` backend computes a kinship matrix and runs a GEMMA LMM; see [English usage and limits](README_EN.md). The workflow counts additive test rows below the selected threshold; linked markers can contribute several rows for the same region. Windows smoke tests and GitHub Actions Linux demos have run for both models. The `slurm` command generates scripts tested with `bash -n`; submission to an actual scheduler remains untested.
+
+For plant studies, first establish ploidy, assembly and chromosome labels, mating system, population structure, kinship, environmental effects, and the phenotype observation unit. Agents should inspect available metadata and ask for missing facts before starting conversion, QC or the default automated runner. Record biological metadata as declarations with their sources. Read-only checks can proceed while model-critical information is unresolved.
+
+```bash
+python3 plant_preflight.py --bfile cohort --json
+```
+
+Supply confirmed metadata through the options listed by `plant_preflight.py --help`. Exit 0 means the input checks passed; inspect `method_warnings` and `unverified` before choosing a model. Selfing and inbred panels need study-specific HWE and LD decisions. Related quantitative-trait panels may require GEMMA or an appropriate GAPIT model. Clonal replicates and multi-environment observations require an explicit sampling unit and treatment of environmental and repeated effects. The [workflow decision table](WORKFLOW.md) gives the conditions and actions.
+
+Use the [diploid plant guide](docs/PLANT_GWAS.md) and `bash examples/plant_diploid.sh NEW_OUTPUT_DIRECTORY` for the synthetic teaching workflow. It carries chromosome parameters through each PLINK step and pauses for model review before association. The guide records the current execution-validation limits. The bundled maize candidate table remains useful for the sensitivity examples below.
+
+Report four separate conclusions: valid input structure, successful execution, model suitability for the design, and biological interpretation supported by evidence. Logs and exit codes establish execution; model diagnostics and design evidence establish suitability; LD, matched annotation and independent replication inform biological interpretation. Select the multiple-testing family and threshold explicitly for plant analyses.
 
 ## Plot your results
 
@@ -167,12 +281,12 @@ Rscript examples/plot_examples.R maize-effects.csv calibration-new.csv docs/figu
 
 ## Current scope and known limitations
 
-- The automated runner uses PCA-adjusted ordinary regression and fixed
+- The default PLINK runner uses PCA-adjusted ordinary regression and fixed
   human-style filtering defaults. Plant chromosome definitions, HWE assumptions,
   extra covariates, and related panels need study-specific analysis choices.
 - Candidate sensitivity fits adjust group means and assume independent lines.
-  Kinship correction, family-clustered inference, and alignment with all original
-  GWAS covariates require further implementation and validation.
+  The separate GEMMA backend models kinship in the association scan. Candidate
+  HC1 sensitivity still does not refit that LMM or model family dependence.
 - The 0/1/2 candidate CSV describes diploid allele counts and continuous traits.
   Encode missing values as empty, NA, NaN, or a dot. A numeric -9 in this CSV is
   treated as a measured trait value; the PLINK phenotype-table audit uses -9 as
@@ -202,3 +316,31 @@ Report sample and variant exclusions, covariates, the model, and the multiple-te
 - Marees et al. provided the teaching sequence for quality control, population structure, and association testing. [Tutorial repository](https://github.com/MareesAT/GWA_tutorial) · [Paper](https://doi.org/10.1002/mpr.1608)
 - PLINK 1.9 performs genotype conversion, filtering, PCA, and association regression. [PLINK documentation](https://www.cog-genomics.org/plink/1.9/)
 - firstsun-dev's Book Distiller informed the approach to turning tutorial material into a reusable skill. [Book Distiller](https://github.com/firstsun-dev/skills/tree/main/custom/basic/book-distiller)
+
+## Optional phenotype, LMM, annotation and cluster tools
+
+See [README_EN.md](README_EN.md) for continuous-phenotype skewness/kurtosis and
+outlier auditing, opt-in Blom INT, native GEMMA Wald result compatibility,
+physical-distance lead regions and GFF3/GTF gene annotation, and Slurm generation.
+The default PLINK commands and non-commercial terms remain unchanged.
+
+### Reproducible public plant regression benchmark
+
+Run `python tests/benchmark_public_maize.py` to download the two public GAPIT maize
+teaching inputs from commit `ddf839ada45b668d821a8e324d477f7fc54a6e71`, verify their
+SHA-256 checksums, and rebuild all 279 sample rows, PC1 tertile labels, ear heights,
+and three candidate genotypes. An independent full dummy-variable OLS/HC1
+calculation checks the sensitivity model's effect and standard error (relative
+tolerance 1e-9, absolute tolerance 1e-10), with complete counts 273, 268 and 274.
+For offline runs, supply `--source-dir PATH` containing both original files.
+Linux CI runs this benchmark on Python 3.10 and 3.12. This validates data handling
+and candidate-model calculations; the PC1 tertiles are not independent biological
+validation, and this benchmark does not compare GEMMA against a published GWAS.
+
+Multiple-testing corrections use a temporary SQLite database in the output
+folder, so full result rows and duplicate identities do not accumulate in Python
+memory. Allow disk space for the database, sorting and staged output. Publication
+uses a same-filesystem hard link after successful writing and flushing; filesystems
+without hard-link support fail without publishing a partial output. Existing
+outputs are never overwritten. Regional LD input must contain a pair involving
+the requested lead SNP; missing R2 values remain unavailable.

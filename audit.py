@@ -1,4 +1,5 @@
 """Read existing GWAS inputs, logs or association output and print JSON."""
+from decimal import Decimal
 import argparse
 from collections import Counter
 import json
@@ -46,15 +47,25 @@ def dependent_covariates(names, rows):
     basis = [[1 / math.sqrt(len(rows))] * len(rows)]
     dependent = []
     for name, column in zip(names, zip(*rows)):
-        scale = max(map(abs, column))
+        # Subtract an anchor before scaling: a large intercept must not erase
+        # measurable variation or change the dependence decision.
+        vector = [value - column[0] for value in column]
+        if not all(math.isfinite(value) for value in vector):
+            scale = max(map(abs, column))
+            vector = [value / scale - column[0] / scale for value in column]
+        scale = max(map(abs, vector))
         if scale == 0:
             dependent.append(name)
             continue
-        vector = [value / scale for value in column]
+        vector = [value / scale for value in vector]
+        mean = math.fsum(vector) / len(vector)
+        vector = [value - mean for value in vector]
         original_norm = math.sqrt(math.fsum(value * value for value in vector))
-        for direction in basis:
-            projection = math.fsum(x * y for x, y in zip(vector, direction))
-            vector = [x - projection * y for x, y in zip(vector, direction)]
+        # Reorthogonalize to reduce accumulated cancellation near dependencies.
+        for _ in range(2):
+            for direction in basis:
+                projection = math.fsum(x * y for x, y in zip(vector, direction))
+                vector = [x - projection * y for x, y in zip(vector, direction)]
         norm = math.sqrt(math.fsum(value * value for value in vector))
         if norm <= 1e-10 * original_norm:
             dependent.append(name)
@@ -66,7 +77,7 @@ def dependent_covariates(names, rows):
 def inputs(args):
     samples, variants = inspect(args.bfile)
     with Path(args.bfile + ".fam").open() as stream:
-        ids = {tuple(row.split()[:2]) for row in stream}
+        ids = {tuple(row.split()[:2]) for row in stream if row.strip()}
     phenotypes = sample_table(args.pheno, [args.trait])
     matched = ids.intersection(phenotypes)
     eligible = set()
@@ -94,6 +105,10 @@ def inputs(args):
         report.update(controls=values[1], cases=values[2], both_classes=len(values) == 2)
     else:
         report["trait_varies"] = len(values) > 1
+        from phenotype import distribution
+        report["phenotype_distribution"] = distribution(
+            [(key, float(phenotypes[key][0])) for key in sorted(eligible)])
+        report["phenotype_distribution"]["scope"] = "complete phenotype/covariate samples"
     if not matched:
         report.update(status="error", error="No matching FID/IID pairs between genotype and phenotype")
     elif not eligible:
@@ -126,18 +141,20 @@ def logs(args):
 def results(args):
     total = valid = hits = 0
     best = None
+    best_value = None
     with args.file.open(encoding="utf-8-sig") as stream:
         header = association_header(stream)
-        for row, value in additive_records(stream, header):
+        for row, value in additive_records(stream, header, exact=True):
             total += 1
             if value is None:
                 continue
             valid += 1
-            hits += value < args.threshold
-            if best is None or value < best["P"]:
+            hits += value < Decimal(str(args.threshold))
+            if best is None or value < best_value:
                 best = dict(row)
-                best["P"] = value
-    report = dict(add_tests=total, valid_tests=valid, missing_tests=total-valid,
+                best_value = value
+                best["P"] = str(value) if value and float(value) == 0 else float(value)
+    report = dict(source_format=getattr(header, "source_format", "plink"), add_tests=total, valid_tests=valid, missing_tests=total-valid,
                   threshold=args.threshold, significant_rows=hits if valid else None, top_hit=best)
     if not valid:
         report.update(status="error", error="No valid additive tests")
@@ -160,6 +177,8 @@ def main():
     result_parser = commands.add_parser("results")
     result_parser.add_argument("file", type=Path)
     result_parser.add_argument("--threshold", type=float, default=DEFAULT_THRESHOLD)
+    result_parser.add_argument("--adjust-out", type=Path)
+    result_parser.add_argument("--alpha", type=float, default=.05)
     result_parser.set_defaults(handler=results)
     args = parser.parse_args()
     try:
@@ -168,6 +187,9 @@ def main():
         if args.command == "results" and not 0 < args.threshold <= 1:
             raise ValueError("--threshold must be in (0, 1]")
         report = {"status": "success", **args.handler(args)}
+        if args.command == "results" and args.adjust_out:
+            from multiple_testing import adjust
+            report["multiple_testing"] = adjust(args.file, args.adjust_out, args.alpha)
         print(json.dumps(report, allow_nan=False))
     except (ValueError, OSError) as error:
         print(json.dumps(dict(status="error", error=str(error))))

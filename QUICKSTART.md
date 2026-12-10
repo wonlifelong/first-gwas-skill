@@ -2,9 +2,11 @@
 
 这条路线从二倍体、双等位 SNP 的 VCF 和一张 Excel 表出发，用 PLINK 1.9 做基础质控、PCA 和关联回归。命令在 Linux 终端运行，需要 Python 3.8+ 和 PLINK 1.9。把本仓库脚本、VCF 和导出的表放到工作目录。以下文件名和性状名可以换成你自己的。
 
+植物项目先按 [全流程路线表](WORKFLOW.md) 确认倍性、染色体、繁殖方式、群体结构、亲缘、环境和表型观测单位。缺少这些关键信息时先补齐；可进行只读预检，暂缓转换、QC 和关联。植物的完整命令使用 [二倍体植物指南](docs/PLANT_GWAS.md) 与 `examples/plant_diploid.sh`，其中每次 PLINK 调用统一带物种参数，并在关联前等待人工模型审查。下面的通用命令采用 PLINK 默认染色体规则。
+
 ## 1. 整理 Excel 表
 
-把样本编号列设为文本，保留前导零。新增两列 FID 和 IID，两列都填 VCF 里的样本编号。每个样本只占一行。表头用简短英文，数值用小数点。保存成制表符分隔的文本，示例文件名为 traits.tsv。可用 head -n 4 traits.tsv 确认导出结果。
+把样本编号列设为文本，保留前导零。新增两列 FID 和 IID，两列都填 VCF 里的样本编号。每个分析单位只占一行。克隆、植株重复或多环境数据先保留原始观测表，并确定材料级表型汇总或重复测量模型，再生成分析表。表头用简短英文，数值用小数点。保存成制表符分隔的文本，示例文件名为 traits.tsv。可用 head -n 4 traits.tsv 确认导出结果。
 
 ~~~text
 FID	IID	height
@@ -26,7 +28,7 @@ python3 audit.py inputs --bfile raw01 --pheno traits.tsv --trait height --model 
 
 没有压缩的 VCF 可直接把文件名换成 cohort.vcf。--double-id 把 VCF 样本编号同时写入 FID 和 IID。打开 raw01.fam 看前两列。如果 matched 为 0 或 missing_in_pheno 比预期多，先核对大小写、前导零和样本命名。complete_samples 是当前表型可用人数。病例对照把命令改成相应列名和 --model logistic，并确认报告里的 cases 和 controls 都大于零。
 
-PLINK 默认按人类染色体规则识别编号。做植物 GWAS 时，先核对染色体命名和数目，按物种调整 --chr-set，必要时规范化非数字染色体名称。多倍体、家系或严重不平衡的设计需要另选合适的方法。
+PLINK 默认按人类染色体规则识别编号。做植物 GWAS 时，先核对染色体命名和数目，按物种调整 --chr-set，标签不匹配时先确认参考清单并记录映射，再另存转换结果。多倍体、家系或严重不平衡的设计需要另选合适的方法。
 
 如果没有匹配或完整的样本、连续表型没有变化，或病例对照只剩一类，预检会返回 `status: error` 和非零退出码。JSON 仍会保留样本计数，便于定位原因。
 
@@ -46,18 +48,18 @@ python3 audit.py inputs --bfile qc01 --pheno traits.tsv --trait height --model l
 
 ## 4. 跑关联，看结果
 
-连续性状示例：
+先确认 WORKFLOW.md 中的模型条件、环境和亲缘处理，并确定项目阈值。以下示例适用于已完成审查的连续性状：
 
 ~~~bash
 plink --bfile qc01 --pheno traits.tsv --pheno-name height --covar pcs01.eigenvec --allow-no-sex --linear hide-covar --out height01
-python3 audit.py results height01.assoc.linear > height01.json
+python3 audit.py results height01.assoc.linear --threshold "${GWAS_THRESHOLD:?请先设置已确定的项目阈值}" > height01.json
 ~~~
 
 如果性状表有一列叫 case_status 的病例对照数据，则改跑：
 
 ~~~bash
 plink --bfile qc01 --pheno traits.tsv --pheno-name case_status --covar pcs01.eigenvec --allow-no-sex --logistic hide-covar --out case01
-python3 audit.py results case01.assoc.logistic > case01.json
+python3 audit.py results case01.assoc.logistic --threshold "${GWAS_THRESHOLD:?请先设置已确定的项目阈值}" > case01.json
 ~~~
 
 VCF 导入后如果没有另填性别，PLINK 会将其记为未知。这里用 --allow-no-sex 保留这些样本的表型。打开 .log 核对实际分析人数，再打开 JSON 看 valid_tests、missing_tests 和 top_hit。在线性结果中，BETA 表示每增加一份效应等位基因 A1 所对应的性状变化量；病例对照结果看 OR。显著位点数依赖阈值，植物项目可用 --threshold 指定按研究设计确定的阈值。遇到报错，可以把对应的 PLINK 日志和实际命令交给本地 AI：
