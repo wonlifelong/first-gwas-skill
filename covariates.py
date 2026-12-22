@@ -33,6 +33,8 @@ def keep_samples(table, fam, output, report):
     with fam.open(encoding="utf-8") as stream:
         for line in stream:
             fields = line.split()
+            if not fields:
+                continue
             key = tuple(fields[:2])
             if len(fields) != 6 or key in seen:
                 raise ValueError("Invalid FAM row or duplicate sample")

@@ -71,7 +71,8 @@ def _run_gemma(a: Namespace, report: dict[str, Any], plink: str, plink_version: 
     counts = inspect(qc)
     report["counts"]["input"] = dict(zip(("samples", "variants"), inspect(source)))
     report["counts"]["qc"] = dict(zip(("samples", "variants"), counts))
-    rows = _prepare_phenotype(out, a.pcs, a.transform, report)
+    n_covariates = a.pcs + len(getattr(a, "covar_cols", None) or [])
+    rows = _prepare_phenotype(out, n_covariates, a.transform, report)
     run("ld", [plink, "--bfile", qc, *settings["ld_args"], "--out", str(out/"ld")])
     run("pca", [plink, "--bfile", qc, "--extract", str(out/"ld.prune.in"),
                 "--pca", str(a.pcs), "--out", str(out/"structure")])
@@ -106,14 +107,14 @@ def _summarize_gemma(out: Path, a: Namespace, report: dict[str, Any], kinship: P
 
 
 def _prepare_phenotype(
-    out: Path, pcs: int, transform: str, report: dict[str, Any]
+    out: Path, n_covariates: int, transform: str, report: dict[str, Any]
 ) -> list[tuple[tuple[str, str], float | None]]:
     # Keep related individuals: their covariance is modeled by K, not removed.
     rows = fam_phenotypes(out/"qc.fam")
     values = [value for _, value in rows]
     valid = [value for value in values if value is not None]
-    if len(valid) <= pcs+2 or len(set(valid)) < 2:
-        raise ValueError("GEMMA needs a varying phenotype and complete N > PCs + 2")
+    if len(valid) <= n_covariates + 2 or len(set(valid)) < 2:
+        raise ValueError("GEMMA needs a varying phenotype and complete N > covariates + 2")
     if transform == "int":
         values = rank_int(values)
     # GEMMA reads FAM phenotype in binary input mode. Copy only the FAM metadata

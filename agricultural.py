@@ -112,5 +112,5 @@ def check_phenotype(
         if set(values) != {1, 2}:
             raise ValueError("Logistic regression requires both phenotype classes 1 and 2")
     if len(values) <= pcs + 2 or len(set(values)) < 2:
-        raise ValueError("A varying phenotype and complete N > PCs + 2 are required")
+        raise ValueError("A varying phenotype and complete N > covariates + 2 are required")
     return dict(complete_samples=len(values), model=model)
