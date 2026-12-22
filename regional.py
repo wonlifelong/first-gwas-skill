@@ -3,7 +3,8 @@ import math
 
 import matplotlib.pyplot as plt
 
-from gwas import association_header, additive_records
+from io_utils import association_header, additive_records
+from annotate import read_genes
 
 
 def read_region(args):
@@ -69,7 +70,6 @@ def plot_region(args):
     region, ld, chrom, low, high = read_region(args)
     genes = []
     if args.annotation:
-        from annotate import read_genes
         genes = [gene for gene in read_genes(args.annotation).get(chrom, [])
                  if gene["end"] >= low and gene["start"] <= high]
     fig, axes = plt.subplots(2 if args.annotation else 1, 1, sharex=True,

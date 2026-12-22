@@ -2,15 +2,20 @@
 from decimal import Decimal
 import argparse
 from collections import Counter
+from collections.abc import Iterable, Sequence
 import json
 import math
 from pathlib import Path
+from typing import Any
 
 from diagnose import scan_log
-from gwas import DEFAULT_THRESHOLD, additive_records, association_header, inspect
+from io_utils import DEFAULT_THRESHOLD, additive_records, association_header, inspect
+from multiple_testing import adjust
+from phenotype import distribution
 
 
-def sample_table(path, fields):
+def sample_table(path: str | Path, fields: Sequence[str]) -> dict[tuple[str, str], list[str]]:
+    """Read requested columns keyed by unique FID/IID pairs."""
     rows = {}
     with Path(path).open(encoding="utf-8-sig") as stream:
         first = stream.readline()
@@ -35,14 +40,15 @@ def sample_table(path, fields):
     return rows
 
 
-def numeric_value(token):
+def numeric_value(token: str) -> float | None:
+    """Convert a numeric token and map the supported missing markers to None."""
     if token.upper() in {"", "NA", "NAN", "."}:
         return None
     value = float(token)
     return None if value == -9 else value
 
 
-def dependent_covariates(names, rows):
+def dependent_covariates(names: Sequence[str], rows: Iterable[Sequence[float]]) -> list[str]:
     """Check numerical rank with an intercept and unit-scaled covariate columns."""
     basis = [[1 / math.sqrt(len(rows))] * len(rows)]
     dependent = []
@@ -74,9 +80,10 @@ def dependent_covariates(names, rows):
     return dependent
 
 
-def inputs(args):
+def inputs(args: argparse.Namespace) -> dict[str, Any]:
+    """Audit genotype, phenotype and covariate alignment and model suitability."""
     samples, variants = inspect(args.bfile)
-    with Path(args.bfile + ".fam").open() as stream:
+    with Path(args.bfile + ".fam").open(encoding="utf-8-sig") as stream:
         ids = {tuple(row.split()[:2]) for row in stream if row.strip()}
     phenotypes = sample_table(args.pheno, [args.trait])
     matched = ids.intersection(phenotypes)
@@ -105,7 +112,6 @@ def inputs(args):
         report.update(controls=values[1], cases=values[2], both_classes=len(values) == 2)
     else:
         report["trait_varies"] = len(values) > 1
-        from phenotype import distribution
         report["phenotype_distribution"] = distribution(
             [(key, float(phenotypes[key][0])) for key in sorted(eligible)])
         report["phenotype_distribution"]["scope"] = "complete phenotype/covariate samples"
@@ -131,14 +137,16 @@ def inputs(args):
     return report
 
 
-def logs(args):
+def logs(args: argparse.Namespace) -> dict[str, Any]:
+    """Collect diagnostic evidence from the requested log files."""
     return dict(files=[
         dict(path=str(path.resolve()), **scan_log(path, evidence_limit=30, command_limit=20))
         for path in args.files
     ])
 
 
-def results(args):
+def results(args: argparse.Namespace) -> dict[str, Any]:
+    """Count additive tests and report the strongest association."""
     total = valid = hits = 0
     best = None
     best_value = None
@@ -161,7 +169,8 @@ def results(args):
     return report
 
 
-def main():
+def main() -> int:
+    """Parse an audit command, print its JSON report and return its exit status."""
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
     preflight = commands.add_parser("inputs")
@@ -188,7 +197,6 @@ def main():
             raise ValueError("--threshold must be in (0, 1]")
         report = {"status": "success", **args.handler(args)}
         if args.command == "results" and args.adjust_out:
-            from multiple_testing import adjust
             report["multiple_testing"] = adjust(args.file, args.adjust_out, args.alpha)
         print(json.dumps(report, allow_nan=False))
     except (ValueError, OSError) as error:

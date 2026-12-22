@@ -4,6 +4,8 @@ import posixpath
 import re
 import shlex
 from pathlib import Path, PurePosixPath
+from agricultural import add_options
+from agricultural import configure
 
 
 def add_slurm_parser(sub):
@@ -22,7 +24,6 @@ def add_slurm_parser(sub):
     p.add_argument("--backend", choices=["plink", "gemma"], default="plink")
     p.add_argument("--model", choices=["linear", "logistic"], default="linear")
     p.add_argument("--transform", choices=["none", "int"], default="none")
-    from agricultural import add_options
     add_options(p)
     p.add_argument("--covar")
     p.add_argument("--covar-cols", nargs="+")
@@ -77,7 +78,6 @@ def generate_slurm(a):
                "run", "--bfile", a.bfile, "--out", a.run_out, "--model", a.model,
                "--backend", a.backend, "--transform", a.transform, "--gemma", a.gemma,
                "--threads", str(a.cpus), "--pcs", str(a.pcs), "--threshold", str(a.threshold), "--json"]
-    from agricultural import configure
     configure(a)
     for name in ("profile", "chr_set", "geno", "mind", "maf", "hwe", "relatedness", "ld_window", "ld_step", "ld_r2", "pheno", "trait", "covar", "alpha"):
         value = getattr(a, name, None)

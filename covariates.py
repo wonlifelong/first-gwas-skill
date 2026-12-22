@@ -30,7 +30,7 @@ def keep_samples(table, fam, output, report):
         return []
     keys = []
     seen = set()
-    with fam.open() as stream:
+    with fam.open(encoding="utf-8") as stream:
         for line in stream:
             fields = line.split()
             key = tuple(fields[:2])
@@ -51,7 +51,7 @@ def keep_samples(table, fam, output, report):
 def design(args, fam, eigenvec, table):
     rows = fam_phenotypes(fam)
     pcs = {}
-    with eigenvec.open() as stream:
+    with eigenvec.open(encoding="utf-8") as stream:
         for line in stream:
             fields = line.split()
             if len(fields) != args.pcs + 2 or tuple(fields[:2]) in pcs:

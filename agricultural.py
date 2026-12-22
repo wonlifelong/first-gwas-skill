@@ -1,11 +1,17 @@
 """Shared PLINK settings and phenotype preflight for diploid GWAS."""
+from argparse import ArgumentParser, Namespace
+from collections.abc import Sequence
 import math
 from pathlib import Path
 
+from audit import numeric_value, sample_table
 from phenotype import fam_phenotypes
 
+PhenotypeRow = tuple[tuple[str, str], float | None]
 
-def add_options(parser):
+
+def add_options(parser: ArgumentParser) -> None:
+    """Register the shared chromosome, QC and LD options."""
     parser.add_argument("--profile", choices=["legacy", "agriculture"], default="legacy")
     parser.add_argument("--chr-set", type=int, help="Number of diploid autosomes")
     parser.add_argument("--allow-extra-chr", action="store_true")
@@ -19,7 +25,7 @@ def add_options(parser):
     parser.add_argument("--ld-r2", type=float, default=.2)
 
 
-def external_phenotypes(args):
+def external_phenotypes(args: Namespace) -> list[PhenotypeRow] | None:
     """Align a selected phenotype column to FAM order before creating output."""
     pheno = getattr(args, "pheno", None)
     trait = getattr(args, "trait", None)
@@ -27,10 +33,9 @@ def external_phenotypes(args):
         raise ValueError("--pheno and --trait must be supplied together")
     if not pheno:
         return None
-    from audit import sample_table, numeric_value
     table = sample_table(pheno, [trait])
     rows = []
-    with Path(str(args.bfile) + ".fam").open() as stream:
+    with Path(str(args.bfile) + ".fam").open(encoding="utf-8") as stream:
         for line in stream:
             if line.strip():
                 key = tuple(line.split()[:2])
@@ -41,7 +46,8 @@ def external_phenotypes(args):
     return rows
 
 
-def write_external_phenotypes(rows, output):
+def write_external_phenotypes(rows: Sequence[PhenotypeRow] | None, output: Path) -> list[str]:
+    """Write an aligned phenotype table exclusively and return the PLINK arguments."""
     if rows is None:
         return []
     path = output.resolve() / "phenotype.input.tsv"
@@ -52,7 +58,8 @@ def write_external_phenotypes(rows, output):
     return ["--pheno", str(path), "--pheno-name", "trait", "--allow-no-sex"]
 
 
-def configure(args):
+def configure(args: Namespace) -> dict[str, str | list[str] | bool]:
+    """Validate shared settings and build the chromosome, filter, QC and LD flags."""
     agriculture = getattr(args, "profile", "legacy") == "agriculture"
     chromosome_count = getattr(args, "chr_set", None)
     if chromosome_count is not None and not 1 <= chromosome_count <= 95:
@@ -94,7 +101,10 @@ def configure(args):
                 kinship_model=getattr(args, "backend", "plink") == "gemma")
 
 
-def check_phenotype(path, model, pcs, rows=None):
+def check_phenotype(
+    path: Path, model: str, pcs: int, rows: Sequence[PhenotypeRow] | None = None
+) -> dict[str, int | str]:
+    """Validate phenotype variation and complete sample size for the selected model."""
     rows = fam_phenotypes(path) if rows is None else rows
     values = [value for _, value in rows if value is not None]
     if model == "logistic":

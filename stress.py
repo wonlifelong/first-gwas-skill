@@ -7,6 +7,7 @@ import math
 from pathlib import Path
 
 import numpy as np
+from io_utils import association_header, additive_records
 
 
 MIN_INFORMATIVE_CARRIERS = 5
@@ -211,7 +212,6 @@ def simulate(path):
 
 def association_evidence(path, markers=None):
     """Validate upstream results; summary tables cannot refit kinship models."""
-    from gwas import association_header, additive_records
     records = {}
     with path.open(encoding="utf-8-sig") as stream:
         header = association_header(stream)

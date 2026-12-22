@@ -9,11 +9,16 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 import matplotlib
+
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import numpy as np
 
-from gwas import additive_records, association_header
+from audit import sample_table
+from chord import chord_plot
+from heatmap import heatmap_plot
+from io_utils import additive_records, association_header
+from regional import plot_region
 from stress import read_input
 
 
@@ -112,6 +117,9 @@ def provenance(args):
     for key, value in parameters.items():
         if key != "kind" and value is not None:
             command.extend(["--" + key.replace("_", "-"), str(value)])
+    helpers = ["gwas.py", "audit.py", "stress.py", "regional.py", "annotate.py"]
+    if args.kind in {"chord", "heatmap"}:
+        helpers.append(f"{args.kind}.py")
     return {
         "created_utc": datetime.now(timezone.utc).isoformat(),
         "sources": sources, "parameters": parameters,
@@ -121,7 +129,7 @@ def provenance(args):
         "plot_script_sha256": file_digest(Path(__file__)),
         "helper_script_sha256": {
             name: file_digest(Path(__file__).with_name(name))
-            for name in ("gwas.py", "audit.py", "stress.py", "regional.py", "annotate.py")
+            for name in helpers
         },
         "model_description_source": "user supplied; upstream model not independently verified",
     }
@@ -159,7 +167,6 @@ def pca_plot(args):
         raise ValueError("No finite PCA coordinates")
     groups = ["All samples"] * len(samples)
     if args.groups:
-        from audit import sample_table
         table = sample_table(args.groups, ["group"])
         if any(key not in table or not table[key][0] for key in samples):
             raise ValueError("Group table must contain a nonempty group for every PCA sample")
@@ -241,13 +248,21 @@ def sensitivity_plot(args):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="kind", required=True)
-    for kind in ("manhattan", "qq", "pca", "genotype", "sensitivity", "regional"):
+    for kind in ("manhattan", "qq", "pca", "genotype", "sensitivity", "regional", "chord", "heatmap"):
         command = commands.add_parser(kind)
         command.add_argument("--input", type=Path, required=True)
         command.add_argument("--out", type=Path, required=True, help="New PNG, PDF or SVG file")
         command.add_argument("--title")
         command.add_argument("--model-description", default="unspecified",
                              help="Optional description of the upstream analysis for provenance")
+        if kind == "chord":
+            command.add_argument("--input-format", choices=["auto", "matrix", "edges"], default="auto")
+            command.add_argument("--max-sectors", type=int, default=15)
+        if kind == "heatmap":
+            command.add_argument("--input-format", choices=["auto", "matrix", "ld"], default="auto")
+            command.add_argument("--labels", choices=["none", "rows", "columns", "both"], default="none")
+            command.add_argument("--triangle", choices=["full", "upper", "lower"], default="full")
+            command.add_argument("--scale", choices=["auto", "correlation", "sequential"], default="auto")
         if kind in {"manhattan", "regional"}:
             command.add_argument("--threshold", type=float, required=True)
         if kind == "regional":
@@ -277,12 +292,17 @@ def main():
             raise ValueError("Threshold must be in (0, 1]")
         if args.kind == "pca" and (min(args.x_pc, args.y_pc) < 1 or args.x_pc == args.y_pc):
             raise ValueError("Choose two distinct positive PC numbers")
-        from regional import plot_region
         handlers = {"regional": plot_region,"manhattan": association_plot, "qq": association_plot,
                     "pca": pca_plot, "genotype": genotype_plot, "sensitivity": sensitivity_plot}
         metadata = provenance(args)
-        fig = (association_plot(args, metadata) if args.kind in {"manhattan", "qq"}
-               else handlers[args.kind](args))
+        if args.kind == "chord":
+            fig = chord_plot(args, metadata)
+        elif args.kind == "heatmap":
+            fig = heatmap_plot(args, metadata)
+        elif args.kind in {"manhattan", "qq"}:
+            fig = association_plot(args, metadata)
+        else:
+            fig = handlers[args.kind](args)
         if provenance(args)["sources"] != metadata["sources"]:
             raise ValueError("Input changed while plotting; rerun with stable input files")
         args.out.parent.mkdir(parents=True, exist_ok=True)
@@ -292,7 +312,8 @@ def main():
                 created.append(sidecar)
                 with args.out.open("xb") as stream:
                     created.append(args.out)
-                    fig.savefig(stream, format=args.out.suffix[1:].lower(), dpi=180)
+                    fig.savefig(stream, format=args.out.suffix[1:].lower(), dpi=180,
+                                **({"bbox_inches": "tight"} if args.kind in {"chord", "heatmap"} else {}))
                 metadata["output"] = {"name": args.out.name, "sha256": file_digest(args.out)}
                 json.dump(metadata, record, indent=2, allow_nan=False)
                 record.write("\n")

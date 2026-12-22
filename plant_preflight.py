@@ -8,9 +8,11 @@ from collections import Counter
 import json
 from pathlib import Path
 import sys
+from collections.abc import Sequence
+from typing import Any
 
 from audit import inputs as audit_inputs
-from gwas import inspect
+from io_utils import inspect
 
 
 POPULATION_WARNINGS = {
@@ -28,15 +30,19 @@ POPULATION_WARNINGS = {
 
 
 class UsageError(ValueError):
-    pass
+    """An invalid command-line argument or option combination."""
 
 
 class Parser(argparse.ArgumentParser):
-    def error(self, message):
+    """Raise structured usage errors for the preflight report."""
+
+    def error(self, message: str) -> None:
+        """Raise a usage error while leaving reporting to the caller."""
         raise UsageError(message)
 
 
-def parse_args(argv):
+def parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
+    """Parse plant preflight options and validate dependent flags."""
     parser = Parser(description=__doc__, allow_abbrev=False)
     parser.add_argument("--bfile", required=True, help="PLINK BED/BIM/FAM prefix")
     parser.add_argument("--species", help="Declared species name")
@@ -62,7 +68,8 @@ def parse_args(argv):
     return args
 
 
-def preflight(args, report):
+def preflight(args: argparse.Namespace, report: dict[str, Any]) -> None:
+    """Add genotype observations, sample audit results and warnings to the report."""
     errors = report["input_errors"]
     warnings = report["method_warnings"]
     unverified = report["unverified"]
@@ -127,7 +134,10 @@ def preflight(args, report):
             warnings.append("No BIM variants on expected chromosomes: " + ", ".join(absent))
 
 
-def check_expectations(args, errors, warnings):
+def check_expectations(
+    args: argparse.Namespace, errors: list[str], warnings: list[str]
+) -> set[str] | None:
+    """Validate declared chromosome expectations and produce the expected BIM labels."""
     count, labels = args.chr_count, args.chr_labels
     if count is not None and count < 1:
         errors.append("--chr-count must be a positive integer.")
@@ -156,7 +166,8 @@ def check_expectations(args, errors, warnings):
     return None
 
 
-def main(argv=None):
+def main(argv: Sequence[str] | None = None) -> int:
+    """Print the plant preflight report and return its exit status."""
     argv = sys.argv[1:] if argv is None else argv
     report = dict(status="success", exit_code=0, input_errors=[], method_warnings=[],
                   unverified=[])

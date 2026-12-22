@@ -1,0 +1,222 @@
+"""Read and plot numeric matrices and PLINK linkage disequilibrium tables."""
+import csv
+import math
+from argparse import Namespace
+from collections.abc import Iterator
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+import matplotlib.pyplot as plt
+import numpy as np
+from matplotlib.colors import ListedColormap
+from matplotlib.figure import Figure
+from matplotlib.patches import Patch
+from numpy.typing import NDArray
+
+MISSING_COLOR = "#bdbdbd"
+
+
+@dataclass(frozen=True)
+class HeatmapData:
+    """A numeric grid with labels and an explicit mask for unreported cells."""
+
+    values: NDArray[np.float64]
+    missing: NDArray[np.bool_]
+    rows: list[str]
+    columns: list[str]
+    input_format: str
+
+
+def _fields(path: Path, delimiter: str | None) -> Iterator[tuple[int, list[str]]]:
+    with path.open(encoding="utf-8-sig", newline="") as stream:
+        if delimiter is None:
+            for line_no, line in enumerate(stream, 1):
+                if line.strip():
+                    yield line_no, line.split()
+            return
+        reader = csv.reader(stream, delimiter=delimiter, strict=True)
+        try:
+            for row in reader:
+                if row:
+                    yield reader.line_num, [cell.strip() for cell in row]
+        except csv.Error as error:
+            raise ValueError(f"{path}:{reader.line_num}: invalid delimited input: {error}") from error
+
+
+def _number(token: str, location: str) -> float:
+    try:
+        if "_" in token:
+            raise ValueError
+        value = float(token)
+    except ValueError:
+        raise ValueError(f"{location}: invalid numeric value {token!r}") from None
+    if not math.isfinite(value):
+        raise ValueError(f"{location}: values must be finite")
+    return value
+
+
+def _labels(labels: list[str], axis: str) -> None:
+    if "" in labels or len(set(labels)) != len(labels):
+        raise ValueError(f"{axis} labels must be nonempty and unique")
+
+
+def _matrix(path: Path, labels: str) -> HeatmapData:
+    delimiter = {".csv": ",", ".tsv": "\t"}.get(path.suffix.lower())
+    reader = _fields(path, delimiter)
+    has_rows = labels in {"rows", "both"}
+    columns = []
+    if labels in {"columns", "both"}:
+        _, header = next(reader, (0, []))
+        columns = header[int(has_rows):]
+        if not columns:
+            raise ValueError("Matrix column header is empty")
+        _labels(columns, "Column")
+    width = len(columns)
+    rows = []
+    values = []
+    for line_no, row in reader:
+        data = row[int(has_rows):]
+        if not width:
+            width = len(data)
+        if not data or len(data) != width:
+            raise ValueError(f"{path}:{line_no}: expected a consistent, nonzero number of numeric columns")
+        if has_rows:
+            rows.append(row[0])
+        values.append([_number(token, f"{path}:{line_no}, column {index}")
+                       for index, token in enumerate(data, 1 + int(has_rows))])
+    if not values:
+        raise ValueError("Matrix has no numeric rows")
+    _labels(rows, "Row")
+    grid = np.array(values, dtype=np.float64)
+    return HeatmapData(grid, np.zeros(grid.shape, dtype=bool), rows, columns, "matrix")
+
+
+def _ld(path: Path) -> HeatmapData:
+    reader = _fields(path, None)
+    _, header = next(reader, (0, []))
+    required = ("SNP_A", "SNP_B", "R2")
+    if any(header.count(name) != 1 for name in required):
+        raise ValueError("PLINK LD header must contain unique SNP_A, SNP_B and R2 columns")
+    first, second, r_squared = (header.index(name) for name in required)
+    snps = {}
+    pairs = {}
+    for line_no, row in reader:
+        location = f"{path}:{line_no}"
+        if len(row) != len(header):
+            raise ValueError(f"{location}: LD row width differs from the header")
+        value = _number(row[r_squared], location)
+        if not 0 <= value <= 1:
+            raise ValueError(f"{location}: LD R2 must be in [0, 1]")
+        a = snps.setdefault(row[first], len(snps))
+        b = snps.setdefault(row[second], len(snps))
+        key = min(a, b), max(a, b)
+        if (a == b and value != 1) or (key in pairs and pairs[key] != value):
+            raise ValueError(f"{location}: conflicting LD R2 for {row[first]!r} and {row[second]!r}")
+        pairs[key] = value
+    if not snps:
+        raise ValueError("PLINK LD table contains no data rows")
+    shape = (len(snps), len(snps))
+    grid = np.full(shape, np.nan)
+    np.fill_diagonal(grid, 1)
+    for (a, b), value in pairs.items():
+        grid[a, b] = grid[b, a] = value
+    labels = list(snps)
+    return HeatmapData(grid, np.isnan(grid), labels, labels, "ld")
+
+
+def read_heatmap(path: Path, input_format: str = "auto", labels: str = "none") -> HeatmapData:
+    """Read a matrix or PLINK LD table without coercing missing cells to zero."""
+    if input_format == "auto":
+        input_format = "ld" if path.suffix.lower() == ".ld" else "matrix"
+    if labels not in {"none", "rows", "columns", "both"}:
+        raise ValueError("Matrix labels must be none, rows, columns or both")
+    if input_format == "ld":
+        if labels != "none":
+            raise ValueError("PLINK LD labels are read directly from SNP_A and SNP_B")
+        return _ld(path)
+    if input_format == "matrix":
+        return _matrix(path, labels)
+    raise ValueError("Heatmap input format must be auto, matrix or ld")
+
+
+def _color_range(data: HeatmapData, scale: str) -> tuple[str, float, float]:
+    minimum, maximum = float(np.nanmin(data.values)), float(np.nanmax(data.values))
+    if data.input_format == "ld":
+        if scale == "correlation":
+            raise ValueError("PLINK LD uses a fixed sequential [0, 1] scale")
+        return "viridis", 0., 1.
+    if scale == "correlation":
+        if minimum < -1 or maximum > 1:
+            raise ValueError("Correlation values must be in [-1, 1]")
+        return "RdBu_r", -1., 1.
+    if scale == "auto" and minimum < 0:
+        bound = max(abs(minimum), abs(maximum))
+        return "RdBu_r", -bound, bound
+    if minimum == maximum:
+        if minimum == 0:
+            return "viridis", 0., 1.
+        pad = abs(minimum) * .05
+        if pad == 0:
+            pad = abs(minimum)
+        lower, upper = minimum - pad, maximum + pad
+        minimum = lower if math.isfinite(lower) else minimum
+        maximum = upper if math.isfinite(upper) else maximum
+    return "viridis", minimum, maximum
+
+
+def _hidden_cells(data: HeatmapData, triangle: str) -> NDArray[np.bool_]:
+    if triangle == "full":
+        return np.zeros(data.values.shape, dtype=bool)
+    rows, columns = data.values.shape
+    if (rows != columns or (data.rows and data.columns and data.rows != data.columns)
+            or not np.array_equal(data.values, data.values.T, equal_nan=True)):
+        raise ValueError("Triangle views require a symmetric square matrix with matching axis order")
+    row, column = np.ogrid[:rows, :columns]
+    return row > column if triangle == "upper" else row < column
+
+
+def _ticks(size: int, labels: list[str]) -> tuple[NDArray[np.float64], list[str]]:
+    positions = np.linspace(0, size - 1, min(size, 40), dtype=int)
+    return positions + .5, [labels[i] if labels else str(i + 1) for i in positions]
+
+
+def heatmap_plot(args: Namespace, provenance: dict[str, Any]) -> Figure:
+    """Render a validated heatmap and record dimensions, missingness and styling."""
+    data = read_heatmap(args.input, args.input_format, args.labels)
+    cmap, minimum, maximum = _color_range(data, args.scale)
+    hidden = _hidden_cells(data, args.triangle)
+    rows, columns = data.values.shape
+    visible_missing = data.missing & ~hidden
+    provenance["heatmap"] = {
+        "input_format": data.input_format, "rows": rows, "columns": columns,
+        "missing_cells": int(data.missing.sum()), "triangle": args.triangle,
+        "colormap": cmap, "vmin": minimum, "vmax": maximum,
+    }
+
+    fig, ax = plt.subplots(figsize=(8, 7), layout="constrained")
+    try:
+        if visible_missing.any():
+            missing_layer = np.ma.masked_where(~visible_missing, np.ones(data.values.shape))
+            ax.pcolormesh(missing_layer, cmap=ListedColormap([MISSING_COLOR]))
+        mesh = ax.pcolormesh(np.ma.array(data.values, mask=data.missing | hidden),
+                             cmap=cmap, vmin=minimum, vmax=maximum)
+        colorbar = fig.colorbar(mesh, ax=ax, pad=.04, shrink=.87)
+        colorbar.solids.set_rasterized(False)
+        colorbar.set_label("LD r²" if data.input_format == "ld" else "Value")
+        if visible_missing.any():
+            colorbar.ax.legend(handles=[Patch(facecolor=MISSING_COLOR, label="Unreported LD")],
+                               loc="upper left", bbox_to_anchor=(-.5, -.08),
+                               frameon=False, fontsize=8)
+        ax.set_xticks(*_ticks(columns, data.columns),
+                      rotation=90 if data.columns or columns > 20 else 0)
+        ax.set_yticks(*_ticks(rows, data.rows))
+        ax.tick_params(axis="both", length=0, labelsize=8)
+        ax.set_aspect("equal" if rows == columns else "auto")
+        ax.invert_yaxis()
+        if args.title:
+            ax.set_title(args.title, pad=12)
+    except Exception:
+        plt.close(fig)
+        raise
+    return fig

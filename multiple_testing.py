@@ -6,6 +6,7 @@ import sqlite3
 import tempfile
 from decimal import Decimal, localcontext
 from pathlib import Path
+from io_utils import association_header, additive_records
 
 
 class _Seen:
@@ -23,8 +24,10 @@ class _Seen:
         self.db.execute("INSERT INTO seen VALUES (?, ?)", (json.dumps(key), value))
 
 
-def adjust(source, output, alpha=.05):
-    from gwas import association_header, additive_records
+def adjust(
+    source: str | Path, output: str | Path, alpha: float | Decimal = .05
+) -> dict[str, int | str]:
+    """Publish Bonferroni and BH adjustments without overwriting an existing output."""
     alpha = Decimal(str(alpha))
     if not alpha.is_finite() or not 0 < alpha < 1:
         raise ValueError("Alpha must be between 0 and 1")

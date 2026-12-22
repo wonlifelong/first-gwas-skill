@@ -9,7 +9,7 @@ from collections import defaultdict
 from pathlib import Path
 from urllib.parse import unquote
 
-from gwas import association_header, additive_records
+from io_utils import association_header, additive_records
 
 
 def read_genes(path):
