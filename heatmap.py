@@ -92,6 +92,9 @@ def _matrix(path: Path, labels: str) -> HeatmapData:
     return HeatmapData(grid, np.zeros(grid.shape, dtype=bool), rows, columns, "matrix")
 
 
+MAX_LD_SNPS = 2_000
+
+
 def _ld(path: Path) -> HeatmapData:
     reader = _fields(path, None)
     _, header = next(reader, (0, []))
@@ -110,6 +113,8 @@ def _ld(path: Path) -> HeatmapData:
             raise ValueError(f"{location}: LD R2 must be in [0, 1]")
         a = snps.setdefault(row[first], len(snps))
         b = snps.setdefault(row[second], len(snps))
+        if len(snps) > MAX_LD_SNPS:
+            raise ValueError(f"LD heatmap supports up to {MAX_LD_SNPS:,} SNPs; use a smaller genomic window")
         key = min(a, b), max(a, b)
         if (a == b and value != 1) or (key in pairs and pairs[key] != value):
             raise ValueError(f"{location}: conflicting LD R2 for {row[first]!r} and {row[second]!r}")

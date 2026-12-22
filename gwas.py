@@ -1,4 +1,4 @@
-"""Small PLINK 1.9 GWAS driver. Python 3.8+; no third-party modules."""
+"""Small PLINK 1.9 GWAS driver. Python 3.10+."""
 import argparse
 import json
 import re
@@ -184,16 +184,20 @@ def _run_plink(a, report, exe, version, settings, source, counts, phenotype_rows
             raise ValueError("Unexpected number of PCs; inspect structure.log")
         n = 1 + sum(1 for _ in f)
     record("pca",(n,len((a.out/"ld.prune.in").read_text(encoding="utf-8").splitlines())))
-    report["phenotype_post_qc"] = check_phenotype(a.out/(retained+".fam"), a.model, a.pcs)
+    retained_fam = a.out / (retained + ".fam")
+    eigenvec = a.out / "structure.eigenvec"
+    n_covariates = a.pcs + len(getattr(a, "covar_cols", None) or [])
+    report["phenotype_post_qc"] = check_phenotype(retained_fam, a.model, n_covariates)
     phenotype_args = []
     if getattr(a, "transform", "none") == "int":
         report["transform"] = write_int(a.out/(retained+".fam"), a.out/"phenotype.int.tsv")
         phenotype_args = ["--pheno", "phenotype.int.tsv", "--pheno-name", "INT"]
     covar_path = "structure.eigenvec"
     if covariate_table is not None:
-        covar_path = covariates.write_plink(a, a.out/(retained+".fam"),
-                                            a.out/"structure.eigenvec", covariate_table, a.out).name
+        covar_path = covariates.write_plink(a, retained_fam, eigenvec, covariate_table, a.out).name
         report["artifacts"]["covariates"] = str((a.out/covar_path).resolve())
+    else:
+        covariates.design(a, retained_fam, eigenvec, None)
     run("--bfile",retained,*phenotype_args,"--covar",covar_path,"--allow-no-sex",
         "--"+a.model,"hide-covar","--adjust","--out","association")
     _summarize_plink(a, report)

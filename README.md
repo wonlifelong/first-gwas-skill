@@ -151,7 +151,7 @@ python3 "$dest/gwas.py" --help
 python3 "$dest/audit.py" --help
 ```
 
-The input, log, and result audits require Python 3.8+ and can inspect an existing run without PLINK. The association workflow requires [PLINK 1.9](https://www.cog-genomics.org/plink/1.9/). If your cluster uses environment modules, load its PLINK module first.
+The input, log, and result audits require Python 3.10+ and can inspect an existing run without PLINK. The association workflow requires [PLINK 1.9](https://www.cog-genomics.org/plink/1.9/). If your cluster uses environment modules, load its PLINK module first.
 
 ```bash
 python3 "$dest/diagnose.py" /path/to/association.log
@@ -344,3 +344,5 @@ uses a same-filesystem hard link after successful writing and flushing; filesyst
 without hard-link support fail without publishing a partial output. Existing
 outputs are never overwritten. Regional LD input must contain a pair involving
 the requested lead SNP; missing R2 values remain unavailable.
+
+表型与分型噪声预检及合成实验见 [使用说明](docs/NOISE_PREFLIGHT.md)。

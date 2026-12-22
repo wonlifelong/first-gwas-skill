@@ -16,7 +16,7 @@ chord = ["matplotlib", "pycirclize>=1.7"]
 py-modules = [
     "agricultural", "annotate", "audit", "chord", "cluster", "covariates",
     "diagnose", "gemma_backend", "gwas", "heatmap", "io_utils", "maize_example",
-    "multiple_testing", "phenotype", "plant_preflight", "plot",
+    "multiple_testing", "noise_preflight", "phenotype", "plant_preflight", "plot",
     "regional", "stress", "validate",
 ]
 
