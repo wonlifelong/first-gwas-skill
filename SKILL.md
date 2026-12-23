@@ -1,9 +1,17 @@
 ---
 name: marees-gwas
-description: 用中文指导植物、农业二倍体 GWAS 和 Marees 教学流程，处理 PLINK 质控、外部表型、群体结构、GEMMA 亲缘混合模型、候选基因注释及 Slurm 作业。适合分析输入审查、运行排错和公开教学数据演练。
+description: 用中文指导植物与农业 GWAS、Marees 教学流程，以及非致病分离株生态性状和群落丰度关联分析。支持输入预检、模型选择、绘图与运行排错。
 ---
 
 # 从基因型到 GWAS 结果
+
+## 微生物数据入口
+
+先确认研究单位与矩阵方向。两条路线各用独立的新输出目录，先执行 `preflight`，核对排除项、样本数及模型，再用 `run`。两者均禁用 PLINK、HWE 和二倍体杂合度过滤。
+
+- 非致病分离株的生态性状走 `microbe_isolate.py`。特征按行、分离株按列。仅 PAV、连续性状、LMM 与 kinship 的组合可运行 pyseer。单倍体 SNP 需要事先确认倍性。其他组合限预检，二分类性状禁止进入 LMM。
+- 16S、ITS 或宏基因组群落丰度走 `microbe_abundance.py`。行首为 `sample_id`，明确 `--input-type count|relative`。记录暴露、参考组、批次及重复测量单位。CLR 必须配 `--transform none`。保留 MaAsLin 2 的 Q，禁止再次校正。
+- 从同一运行目录读取完整结果和 `report.json`，用 `plot.py qq --input-format microbe` 核对全检验集合。丰度表用 `heatmap --labels both`，群落效应表用 `heatmap --input-format effects`。示例见 README。
 
 ## Usage and research integrity
 

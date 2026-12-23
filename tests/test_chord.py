@@ -5,11 +5,16 @@ import tempfile
 import unittest
 from importlib.util import find_spec
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
+
+import matplotlib.pyplot as plt
+from matplotlib.colors import to_hex
 
 from test_regressions import cli
 
-from chord import read_chord
+from chord import chord_plot, read_chord
+from plot_theme import discrete_palette
 from plot import main
 
 
@@ -22,6 +27,23 @@ class ChordTests(unittest.TestCase):
         self.input.write_text("source,target,weight\nA,B,2\nA,C,1\n", encoding="utf-8")
         self.output = self.root / "chord.svg"
         self.sidecar = self.output.with_suffix(".svg.json")
+
+    def test_discrete_colors_and_fifteen_sectors(self):
+        self.assertIn("#C99700", discrete_palette(8))
+        for count in range(1, 16):
+            colors = discrete_palette(count)
+            self.assertEqual(len(colors), count)
+            self.assertEqual(len(set(map(str.lower, colors))), count)
+            self.assertNotIn("#F0E442", colors)
+
+    @unittest.skipUnless(find_spec("pycirclize"), "optional chord dependencies are unavailable")
+    def test_fifteen_sector_legend_contains_all_colors(self):
+        self.input.write_text("source,target,weight\n" + "".join(f"S0,S{i},1\n" for i in range(1, 15)))
+        args = SimpleNamespace(input=self.input, input_format="auto", title=None, max_sectors=15)
+        fig = chord_plot(args, {"versions": {}})
+        self.addCleanup(plt.close, fig)
+        colors = [to_hex(handle.get_facecolor()) for handle in fig.legends[0].get_patches()]
+        self.assertEqual(colors, [color.lower() for color in discrete_palette(15)])
 
     def test_csv_edges_and_reordered_tsv_matrix_are_equivalent(self):
         matrix = self.root / "matrix.tsv"

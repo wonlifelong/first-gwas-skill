@@ -1,0 +1,1 @@
+"""Community analysis adapter assets."""

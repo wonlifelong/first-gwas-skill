@@ -73,9 +73,10 @@ def _run_gemma(a: Namespace, report: dict[str, Any], plink: str, plink_version: 
     report["counts"]["qc"] = dict(zip(("samples", "variants"), counts))
     n_covariates = a.pcs + len(getattr(a, "covar_cols", None) or [])
     rows = _prepare_phenotype(out, n_covariates, a.transform, report)
-    run("ld", [plink, "--bfile", qc, *settings["ld_args"], "--out", str(out/"ld")])
+    run("ld", [plink, "--bfile", qc, *settings["ld_args"],
+               "--threads", str(a.threads), "--out", str(out/"ld")])
     run("pca", [plink, "--bfile", qc, "--extract", str(out/"ld.prune.in"),
-                "--pca", str(a.pcs), "--out", str(out/"structure")])
+                "--pca", str(a.pcs), "--threads", str(a.threads), "--out", str(out/"structure")])
     _, covar_names, matrix = covariates.design(a, out/"qc.fam", out/"structure.eigenvec", covariate_table)
     covar = out/"gemma.covariates.txt"
     covar.write_text("".join(" ".join(map(str, [1., *matrix[key]]))+"\n" for key, _ in rows), encoding="utf-8")

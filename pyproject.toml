@@ -12,11 +12,18 @@ dependencies = ["numpy"]
 plots = ["matplotlib"]
 chord = ["matplotlib", "pycirclize>=1.7"]
 
+[tool.setuptools.package-data]
+poly_assets = ["*.R"]
+microbe_assets = ["*.R"]
+
 [tool.setuptools]
+packages = ["poly_assets", "microbe_assets"]
 py-modules = [
     "agricultural", "annotate", "audit", "chord", "cluster", "covariates",
     "diagnose", "gemma_backend", "gwas", "heatmap", "io_utils", "maize_example",
-    "multiple_testing", "noise_preflight", "phenotype", "plant_preflight", "plot",
+    "multiple_testing", "noise_preflight", "phenotype", "plant_preflight", "plot", "plot_theme",
+    "dosage_io", "dosage_preflight", "gwaspoly_backend", "polyploid", "polyploid_results",
+    "microbe_io", "microbe_isolate", "microbe_abundance",
     "regional", "stress", "validate",
 ]
 

@@ -52,11 +52,25 @@ class PlantTests(unittest.TestCase):
         self.assertIn("Unexpected BIM", self.check(1, "--chr-count", 2)["input_errors"][0])
 
     def test_polyploid_and_population_warnings(self):
-        r = self.check(0, "--ploidy", 4, "--population", "selfing", "--population", "related")
+        r = self.check(1, "--ploidy", 4, "--population", "selfing", "--population", "related")
+        self.assertIn("polyploid.py", r["input_errors"][0])
+        self.assertNotIn("observed", r)
         self.assertEqual(r["declared"]["ploidy"], 4)
         self.assertTrue(any("ploidy is 4" in x for x in r["method_warnings"]))
         self.assertTrue(any("HWE" in x for x in r["method_warnings"]))
         self.assertTrue(any("kinship" in x for x in r["method_warnings"]))
+
+    def test_subgenome_requires_documented_diploid_calls(self):
+        flags = ("--ploidy", 4, "--representation", "diploid-subgenome")
+        self.check(1, *flags)
+        evidence = self.root / "subgenome.json"
+        evidence.write_text(json.dumps(dict(subgenome="A", reference="v1",
+                                            calling_basis="specific reads", ambiguity_exclusions="multi-maps")))
+        report = self.check(0, *flags, "--subgenome-info", evidence)
+        self.assertEqual(report["declared"]["input_ploidy"], 2)
+        self.assertEqual(report["declared"]["subgenome_info"]["reference"], "v1")
+        self.check(1, *flags, "--subgenome-info", evidence, "--reference", "v2")
+        self.check(1, "--representation", "unsplit")
 
     def test_duplicate_snp(self):
         self.prefix.with_suffix(".bim").write_text("1 a 0 1 A G\n25 a 0 2 A G\n")

@@ -40,12 +40,12 @@ def sample_table(path: str | Path, fields: Sequence[str]) -> dict[tuple[str, str
     return rows
 
 
-def numeric_value(token: str) -> float | None:
+def numeric_value(token: str, *, allow_plink_minus9: bool = False) -> float | None:
     """Convert a numeric token and map the supported missing markers to None."""
     if token.upper() in {"", "NA", "NAN", "."}:
         return None
     value = float(token)
-    return None if value == -9 else value
+    return None if allow_plink_minus9 and value == -9 else value
 
 
 def dependent_covariates(names: Sequence[str], rows: Iterable[Sequence[float]]) -> list[str]:
@@ -89,7 +89,7 @@ def inputs(args: argparse.Namespace) -> dict[str, Any]:
     matched = ids.intersection(phenotypes)
     eligible = set()
     for key in matched:
-        value = numeric_value(phenotypes[key][0])
+        value = numeric_value(phenotypes[key][0], allow_plink_minus9=True)
         if value is None or (args.model == "logistic" and value == 0):
             continue
         if not math.isfinite(value) or (args.model == "logistic" and value not in (1, 2)):

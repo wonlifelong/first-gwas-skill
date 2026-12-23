@@ -10,8 +10,9 @@ from typing import Any
 from matplotlib.figure import Figure
 from matplotlib.patches import Patch
 
+import plot_theme as theme
+
 Edge = tuple[str, str, float]
-COLORS = ("#0072B2", "#E69F00", "#009E73", "#CC79A7", "#56B4E9", "#D55E00", "#F0E442")
 
 
 def _weight(token: str) -> Decimal:
@@ -127,12 +128,12 @@ def chord_plot(args: Namespace, provenance: dict[str, Any]) -> Figure:
         links.append(((source, start_source, positions[source]),
                       (target, start_target, positions[target])))
 
-    colors = {label: COLORS[i % len(COLORS)] for i, label in enumerate(labels)}
-    numbered = len(labels) > len(COLORS) or any(len(label) > 24 for label in labels)
+    colors = dict(zip(labels, theme.discrete_palette(len(labels))))
+    numbered = len(labels) > 7 or any(len(label) > 24 for label in labels)
     circos = circos_class(positions, space=min(4, 60 / len(labels)))
     for index, sector in enumerate(circos.sectors, 1):
         sector.add_track((93, 100)).axis(fc=colors[sector.name], ec="#404040", lw=.4)
-        sector.text(str(index) if numbered else sector.name, r=106, size=10,
+        sector.text(str(index) if numbered else sector.name, r=106, size=theme.LABEL_SIZE, family=theme.FONT,
                     orientation="vertical")
     for source, target in links:
         circos.link(source, target, color=colors[source[0]], alpha=.55,
@@ -144,7 +145,7 @@ def chord_plot(args: Namespace, provenance: dict[str, Any]) -> Figure:
     }
     fig = circos.plotfig(figsize=(8, 8))
     if args.title:
-        fig.suptitle(args.title)
+        fig.suptitle(args.title, fontsize=theme.TITLE_SIZE, family=theme.FONT, weight="semibold")
     if numbered:
         handles = [Patch(facecolor=colors[label], label=f"{index}. {label}")
                    for index, label in enumerate(labels, 1)]
@@ -153,5 +154,5 @@ def chord_plot(args: Namespace, provenance: dict[str, Any]) -> Figure:
         fig.set_figheight(8.65 + legend_height)
         fig.subplots_adjust(bottom=1 - 7.4 / fig.get_figheight())
         fig.legend(handles=handles, loc="lower center", ncol=columns,
-                   frameon=False, fontsize=9)
+                   frameon=False, fontsize=theme.TICK_SIZE)
     return fig

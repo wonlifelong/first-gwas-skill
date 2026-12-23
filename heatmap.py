@@ -1,6 +1,7 @@
 """Read and plot numeric matrices and PLINK linkage disequilibrium tables."""
 import csv
 import math
+import warnings
 from argparse import Namespace
 from collections.abc import Iterator
 from dataclasses import dataclass
@@ -14,7 +15,9 @@ from matplotlib.figure import Figure
 from matplotlib.patches import Patch
 from numpy.typing import NDArray
 
-MISSING_COLOR = "#bdbdbd"
+import plot_theme as theme
+
+MISSING_COLOR = theme.MISSING_GRAY
 
 
 @dataclass(frozen=True)
@@ -102,6 +105,17 @@ def _ld(path: Path) -> HeatmapData:
     if any(header.count(name) != 1 for name in required):
         raise ValueError("PLINK LD header must contain unique SNP_A, SNP_B and R2 columns")
     first, second, r_squared = (header.index(name) for name in required)
+    coordinate_columns = []
+    for side, snp_column in (("A", first), ("B", second)):
+        for field in ("CHR", "BP"):
+            name = f"{field}_{side}"
+            if header.count(name) > 1:
+                raise ValueError(f"PLINK LD header contains duplicate {name} columns")
+            if name in header:
+                coordinate_columns.append((snp_column, field, header.index(name)))
+    if coordinate_columns and len(coordinate_columns) != 4:
+        raise ValueError("LD coordinates require CHR_A, BP_A, CHR_B and BP_B together")
+    coordinates = {}
     snps = {}
     pairs = {}
     for line_no, row in reader:
@@ -115,19 +129,66 @@ def _ld(path: Path) -> HeatmapData:
         b = snps.setdefault(row[second], len(snps))
         if len(snps) > MAX_LD_SNPS:
             raise ValueError(f"LD heatmap supports up to {MAX_LD_SNPS:,} SNPs; use a smaller genomic window")
+        for snp_column, field, column in coordinate_columns:
+            snp, token = row[snp_column], row[column]
+            if token.upper() in {".", "NA", "NAN"}:
+                continue
+            if field == "BP" and not token.isdecimal():
+                raise ValueError(f"{location}: invalid BP coordinate {token!r} for SNP {snp!r}")
+            coordinate = int(token) if field == "BP" else token
+            previous = coordinates.setdefault((snp, field), coordinate)
+            if previous != coordinate:
+                raise ValueError(f"{location}: conflicting {field} coordinate for SNP {snp!r}: "
+                                 f"{previous!r} and {coordinate!r}")
         key = min(a, b), max(a, b)
         if (a == b and value != 1) or (key in pairs and pairs[key] != value):
             raise ValueError(f"{location}: conflicting LD R2 for {row[first]!r} and {row[second]!r}")
         pairs[key] = value
     if not snps:
         raise ValueError("PLINK LD table contains no data rows")
+
+    def genomic_key(snp):
+        chrom = coordinates[snp, "CHR"]
+        number = chrom[3:] if chrom.lower().startswith("chr") else chrom
+        chrom_key = (0, int(number), chrom) if number.isdecimal() else (1, chrom)
+        return chrom_key, coordinates[snp, "BP"], snp
+
+    labels = list(snps)
+    if coordinate_columns:
+        for snp in labels:
+            if (snp, "CHR") not in coordinates or (snp, "BP") not in coordinates:
+                raise ValueError(f"{path}: missing LD coordinates for SNP {snp!r}")
+        labels.sort(key=genomic_key)
+    else:
+        warnings.warn(f"{path}: LD coordinate columns are absent; axis order is unverified "
+                      "and follows first SNP appearance", stacklevel=3)
+
+    matrix_indices = [0] * len(snps)
+    for index, snp in enumerate(labels):
+        matrix_indices[snps[snp]] = index
     shape = (len(snps), len(snps))
     grid = np.full(shape, np.nan)
     np.fill_diagonal(grid, 1)
     for (a, b), value in pairs.items():
-        grid[a, b] = grid[b, a] = value
-    labels = list(snps)
+        i, j = matrix_indices[a], matrix_indices[b]
+        grid[i, j] = grid[j, i] = value
     return HeatmapData(grid, np.isnan(grid), labels, labels, "ld")
+
+
+def _effects(path: Path) -> HeatmapData:
+    from microbe_io import number, results
+    effects = {}
+    for row in results(path, ["FEATURE", "EXPOSURE", "CONTRAST", "BETA", "STATUS"]):
+        key = row["FEATURE"], f'{row["EXPOSURE"]}: {row["CONTRAST"]}'
+        if key in effects or row["STATUS"] not in {"ok", "failed"}:
+            raise ValueError("Duplicate or invalid community effect")
+        effects[key] = number(row["BETA"]) if row["STATUS"] == "ok" else np.nan
+    rows = list(dict.fromkeys(key[0] for key in effects))
+    columns = list(dict.fromkeys(key[1] for key in effects))
+    grid = np.array([[effects.get((r, c), np.nan) for c in columns] for r in rows])
+    if not np.isfinite(grid).any():
+        raise ValueError("No finite microbial effects")
+    return HeatmapData(grid, np.isnan(grid), rows, columns, "effects")
 
 
 def read_heatmap(path: Path, input_format: str = "auto", labels: str = "none") -> HeatmapData:
@@ -140,9 +201,11 @@ def read_heatmap(path: Path, input_format: str = "auto", labels: str = "none") -
         if labels != "none":
             raise ValueError("PLINK LD labels are read directly from SNP_A and SNP_B")
         return _ld(path)
+    if input_format == "effects":
+        return _effects(path)
     if input_format == "matrix":
         return _matrix(path, labels)
-    raise ValueError("Heatmap input format must be auto, matrix or ld")
+    raise ValueError("Heatmap input format must be auto, matrix, effects or ld")
 
 
 def _color_range(data: HeatmapData, scale: str) -> tuple[str, float, float]:
@@ -208,15 +271,16 @@ def heatmap_plot(args: Namespace, provenance: dict[str, Any]) -> Figure:
                              cmap=cmap, vmin=minimum, vmax=maximum)
         colorbar = fig.colorbar(mesh, ax=ax, pad=.04, shrink=.87)
         colorbar.solids.set_rasterized(False)
-        colorbar.set_label("LD r²" if data.input_format == "ld" else "Value")
+        colorbar.set_label({"ld": "LD r²", "effects": "Effect"}.get(data.input_format, "Value"))
         if visible_missing.any():
-            colorbar.ax.legend(handles=[Patch(facecolor=MISSING_COLOR, label="Unreported LD")],
+            colorbar.ax.legend(handles=[Patch(facecolor=MISSING_COLOR, label="Unreported LD" if data.input_format == "ld" else "Missing effect")],
                                loc="upper left", bbox_to_anchor=(-.5, -.08),
                                frameon=False, fontsize=8)
         ax.set_xticks(*_ticks(columns, data.columns),
                       rotation=90 if data.columns or columns > 20 else 0)
         ax.set_yticks(*_ticks(rows, data.rows))
-        ax.tick_params(axis="both", length=0, labelsize=8)
+        theme.apply_publication_style(ax)
+        ax.tick_params(axis="both", length=0)
         ax.set_aspect("equal" if rows == columns else "auto")
         ax.invert_yaxis()
         if args.title:

@@ -1,8 +1,10 @@
 """Regional association plot colored by lead-SNP LD from a PLINK .ld table."""
+import heapq
 import math
 
 import matplotlib.pyplot as plt
 
+import plot_theme as theme
 from io_utils import association_header, additive_records
 from annotate import read_genes
 
@@ -66,6 +68,56 @@ def read_region(args):
     return region, ld, chrom, low, high
 
 
+def pack_intervals(intervals):
+    """Assign closed intervals to a minimum number of rows, in input order."""
+    rows = [0] * len(intervals)
+    active = []
+    for index, (left, right) in sorted(enumerate(intervals), key=lambda item: item[1]):
+        if active and active[0][0] < left:
+            _, row = heapq.heappop(active)
+        else:
+            row = len(active)
+        heapq.heappush(active, (right, row))
+        rows[index] = row
+    return rows
+
+
+def _draw_genes(ax, genes, low, high):
+    ax.set(yticks=[], ylabel="Genes")
+    theme.apply_publication_style(ax)
+    if not genes:
+        ax.text(.5, .5, "No overlapping genes with matching chromosome labels",
+                transform=ax.transAxes, ha="center", fontsize=theme.TICK_SIZE)
+        return
+
+    # Measure the actual label widths after constrained layout and colorbar sizing.
+    fig = ax.figure
+    fig.draw_without_rendering()
+    bp_per_pixel = (high - low) / ax.bbox.width
+    intervals = []
+    tracks = []
+    for gene in genes:
+        start, end = max(low, gene["start"]), min(high, gene["end"])
+        center = (start + end) / 2
+        label = ax.text(center / 1e6, 0, gene["gene_name"], ha="center", va="bottom",
+                        fontsize=theme.GENE_SIZE, family=theme.FONT, parse_math=False)
+        label.set_in_layout(False)
+        half = (label.get_window_extent().width * .53 + 3) * bp_per_pixel
+        anchor = min(max(center, low + half), high - half) if 2 * half < high - low else (low + high) / 2
+        intervals.append((min(start, anchor - half), max(end, anchor + half)))
+        tracks.append((start, end, anchor, label))
+
+    rows = pack_intervals(intervals)
+    height = max(1.2, .36 * (max(rows) + 1))
+    fig.set_figheight(5 + height)
+    ax.get_gridspec().set_height_ratios([4, height])
+    ax.set_ylim(-.25, max(rows) + .85)
+    for row, (start, end, anchor, label) in zip(rows, tracks):
+        ax.plot([start / 1e6, end / 1e6], [row, row], color=theme.PRIMARY_TEAL,
+                linewidth=3, solid_capstyle="round")
+        label.set_position((anchor / 1e6, row + .15))
+
+
 def plot_region(args):
     region, ld, chrom, low, high = read_region(args)
     genes = []
@@ -89,27 +141,20 @@ def plot_region(args):
                                   vmin=0, vmax=1, cmap="viridis", s=30)
                 fig.colorbar(dots, ax=ax, label="r² with " + args.lead)
             else:
-                ax.scatter(x, y, color="#aaaaaa", s=25, label="LD unavailable")
+                ax.scatter(x, y, color=theme.MISSING_GRAY, s=25, label="LD unavailable")
                 ax.legend()
         lead = region[args.lead]
         lead_y = -float(lead[2].log10()) if lead[2] else -math.log10(5e-324)
         ax.scatter([lead[1]/1e6], [lead_y], marker="*", s=150, facecolors="none", edgecolors="black")
-        ax.axhline(-math.log10(args.threshold), color="#9b3b39", linestyle="--")
+        ax.axhline(-math.log10(args.threshold), color=theme.THRESHOLD_RED, linestyle="--")
         ax.set(ylabel="-log10(P)", title=args.title or args.lead,
                xlim=(low/1e6, high/1e6))
-        if args.annotation:
-            gene_ax = axes[1, 0]
-            for index, gene in enumerate(genes):
-                start, end = max(low, gene["start"])/1e6, min(high, gene["end"])/1e6
-                gene_ax.plot([start, end], [index, index], color="#11766e", linewidth=3)
-                gene_ax.text((start+end)/2, index+.15, gene["gene_name"], fontsize=8, ha="center")
-            gene_ax.set(yticks=[], ylabel="Genes", ylim=(-1, max(1, len(genes))))
-            if not genes:
-                gene_ax.text(.5, .5, "No overlapping genes with matching chromosome labels",
-                             transform=gene_ax.transAxes, ha="center", fontsize=9)
+        theme.apply_publication_style(ax, grid=True)
         axes[-1, 0].set_xlabel(f"Chromosome {chrom} position (Mb)")
         fig.supxlabel(f"Assembly: {args.build}. LD source must match the study panel. "
-                      "Zero P values capped at the floating-point limit.", fontsize=9)
+                      "Zero P values capped at the floating-point limit.", fontsize=theme.TICK_SIZE)
+        if args.annotation:
+            _draw_genes(axes[1, 0], genes, low, high)
         return fig
     except Exception:
         plt.close(fig)

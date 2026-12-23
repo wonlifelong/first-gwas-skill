@@ -11,6 +11,7 @@ import numpy as np
 from matplotlib.colors import to_rgba
 from test_regressions import cli
 
+from plot_theme import MISSING_GRAY
 from heatmap import MISSING_COLOR, heatmap_plot, read_heatmap
 
 
@@ -21,7 +22,8 @@ class HeatmapTests(unittest.TestCase):
         self.addCleanup(plt.close, "all")
         self.root = Path(folder.name)
         self.ld = self.root / "study.ld"
-        self.ld.write_text("CHR_A SNP_A SNP_B R2\n1 A B 0\n1 B C .75\n1 C B .75\n",
+        self.ld.write_text("CHR_A BP_A SNP_A CHR_B BP_B SNP_B R2\n"
+                           "1 200 B 1 300 C .75\n1 100 A 1 200 B 0\n1 300 C 1 200 B .75\n",
                            encoding="utf-8")
 
     def test_labeled_tsv_and_unlabeled_gemma_matrix(self):
@@ -43,7 +45,52 @@ class HeatmapTests(unittest.TestCase):
         self.assertFalse(data.missing[0, 1])
         self.assertTrue(data.missing[0, 2])
 
+    def test_sparse_ld_axis_and_matrix_are_invariant_to_row_order(self):
+        header = "CHR_A BP_A SNP_A CHR_B BP_B SNP_B R2\n"
+        pairs = ["1 100 A 1 400 D 0\n", "1 200 B 1 300 C .75\n", "1 200 B 1 400 D .5\n"]
+        expected = [[1, np.nan, np.nan, 0], [np.nan, 1, .75, .5],
+                    [np.nan, .75, 1, np.nan], [0, .5, np.nan, 1]]
+        for order in ((0, 1, 2), (2, 0, 1)):
+            with self.subTest(order=order):
+                self.ld.write_text(header + "".join(pairs[i] for i in order), encoding="utf-8")
+                data = read_heatmap(self.ld)
+                self.assertEqual(data.rows, ["A", "B", "C", "D"])
+                self.assertEqual(data.columns, data.rows)
+                np.testing.assert_array_equal(data.values, expected)
+                np.testing.assert_array_equal(data.missing, np.isnan(expected))
+
+    def test_ld_sorts_chromosomes_numerically_before_positions(self):
+        self.ld.write_text("CHR_A BP_A SNP_A CHR_B BP_B SNP_B R2\n"
+                           "10 20 C 2 400 B .2\n2 100 A X 10 D .3\n", encoding="utf-8")
+        self.assertEqual(read_heatmap(self.ld).rows, ["A", "B", "C", "D"])
+
+    def test_ld_rejects_inconsistent_coordinates_across_pair_endpoints(self):
+        header = "CHR_A BP_A SNP_A CHR_B BP_B SNP_B R2\n"
+        for chrom, bp in (("2", 200), ("1", 201)):
+            with self.subTest(chrom=chrom, bp=bp):
+                self.ld.write_text(header + f"1 100 A 1 200 B .2\n{chrom} {bp} B 1 300 C .3\n",
+                                   encoding="utf-8")
+                with self.assertRaisesRegex(ValueError, r":3:.*conflicting.*coordinate.*'B'"):
+                    read_heatmap(self.ld)
+
+    def test_ld_without_coordinates_keeps_encounter_order(self):
+        self.ld.write_text("SNP_A SNP_B R2\nD A 0\n", encoding="utf-8")
+        with self.assertWarnsRegex(UserWarning, "order is unverified"):
+            data = read_heatmap(self.ld)
+        self.assertEqual(data.rows, ["D", "A"])
+        self.assertFalse(data.missing[0, 1])
+
+    def test_incomplete_ld_coordinates_are_rejected(self):
+        for content in ("CHR_A SNP_A SNP_B R2\n1 D A 0\n",
+                        "CHR_A BP_A SNP_A CHR_B BP_B SNP_B R2\n1 . D 1 100 A 0\n"):
+            with self.subTest(content=content):
+                self.ld.write_text(content, encoding="utf-8")
+                with self.assertRaisesRegex(ValueError, "coordinates"):
+                    read_heatmap(self.ld)
+
     def test_triangle_masks_missing_and_hidden_cells_differently(self):
+        self.assertEqual(MISSING_COLOR, MISSING_GRAY)
+        self.assertEqual(MISSING_GRAY, "#CFCFCF")
         for triangle, zero, missing in (("upper", 1, 2), ("lower", 3, 6)):
             with self.subTest(triangle=triangle):
                 args = SimpleNamespace(input=self.ld, input_format="auto", labels="none",
@@ -117,6 +164,8 @@ class HeatmapTests(unittest.TestCase):
                                  hashlib.sha256(self.ld.read_bytes()).hexdigest())
                 self.assertEqual(report["output"]["sha256"], hashlib.sha256(image).hexdigest())
                 self.assertIn("heatmap.py", report["helper_script_sha256"])
+                self.assertEqual(report["helper_script_sha256"]["io_utils.py"],
+                                 hashlib.sha256(Path("io_utils.py").read_bytes()).hexdigest())
                 if suffix == "svg":
                     self.assertEqual(cli(*command).returncode, 1)
                     self.assertEqual(output.read_bytes(), image)

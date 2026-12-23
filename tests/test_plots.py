@@ -7,6 +7,11 @@ from types import SimpleNamespace
 
 import matplotlib.pyplot as plt
 import numpy as np
+from matplotlib.colors import to_hex
+from PIL import Image
+
+import plot_theme as theme
+from regional import pack_intervals, plot_region
 
 from plot import association, association_plot, pca_plot, genotype_plot, sensitivity_plot
 from test_regressions import cli
@@ -20,12 +25,57 @@ class PlotTests(unittest.TestCase):
         self.root = Path(directory.name)
         self.input = self.root / "input.txt"
 
+    def test_gene_packing_and_dense_labels(self):
+        intervals = [(12, 15), (1, 10), (3, 4), (4, 9), (11, 11)]
+        rows = pack_intervals(intervals)
+        self.assertEqual(len(set(rows)), 3)
+        for i, (left, right) in enumerate(intervals):
+            for j, (a, b) in enumerate(intervals[:i]):
+                if left <= b and a <= right:
+                    self.assertNotEqual(rows[i], rows[j])
+        self.assertEqual(pack_intervals([]), [])
+
+        self.input.write_text("CHR SNP BP TEST P\n1 a 500 ADD .01\n1 b 510 ADD .1\n1 c 520 ADD .3\n")
+        ld = self.root / "study.ld"
+        ld.write_text("CHR_A BP_A SNP_A CHR_B BP_B SNP_B R2\n1 500 a 1 510 b .8\n")
+        genes = self.root / "genes.gff3"
+        genes.write_text("".join(
+            f"1\tx\tgene\t{x}\t{x+1}\t.\t+\t.\tID=g{x};Name=Long_gene_name_{x}\n"
+            for x in (400, 402, 404, 800)))
+        fig = plot_region(SimpleNamespace(input=self.input, ld=ld, annotation=genes,
+                                         window_bp=499, lead="a", threshold=.05, title=None, build="test"))
+        fig.canvas.draw()
+        self.assertEqual(to_hex(fig.axes[0].collections[0].get_facecolors()[0]), theme.MISSING_GRAY.lower())
+        boxes = [label.get_window_extent() for label in fig.axes[1].texts]
+        self.assertEqual(len(boxes), 4)
+        self.assertEqual(len({box.y0 for box in boxes}), 3)
+        for i, box in enumerate(boxes):
+            self.assertFalse(any(box.overlaps(other) for other in boxes[:i]))
+
+    def test_dpi_export_and_theme_hash(self):
+        self.input.write_text("1 1 .1 .2\n2 2 .2 .3\n")
+        output = self.root / "pca.png"
+        args = ("plot.py", "pca", "--input", self.input, "--out", output, "--dpi")
+        self.assertNotEqual(cli(*args, "0").returncode, 0)
+        result = cli(*args, "150")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        with Image.open(output) as image:
+            self.assertEqual(image.size, (1050, 750))
+        report = json.loads(Path(str(output) + ".json").read_text())
+        self.assertEqual(report["dpi"], 150)
+        self.assertEqual(report["parameters"]["dpi"], 150)
+        self.assertEqual(report["theme_version"], theme.THEME_VERSION)
+        self.assertEqual(report["helper_script_sha256"]["plot_theme.py"],
+                         hashlib.sha256(Path(theme.__file__).read_bytes()).hexdigest())
+
     def test_association_filters_covariates_and_missing_and_plots_zero(self):
         self.input.write_text("CHR SNP BP TEST P\n1 a 10 ADD .01\n"
                               "1 b 20 ADD NA\n2 c 30 ADD 0\n1 d 10 COV1 .001\n")
         for kind in ("manhattan", "qq"):
             args = SimpleNamespace(input=self.input, kind=kind, threshold=.05, title=None)
             fig = association_plot(args)
+            self.assertFalse(fig.axes[0].spines["top"].get_visible())
+            self.assertEqual(fig.axes[0].spines["left"].get_linewidth(), .8)
             self.assertIn("2 valid ADD tests; 1 missing P values; 1 zero", fig.texts[0].get_text())
             self.assertTrue(all(np.isfinite(c.get_offsets()).all()
                                 for c in fig.axes[0].collections))
@@ -43,6 +93,8 @@ class PlotTests(unittest.TestCase):
         result = cli("plot.py", "qq", "--input", self.input, "--out", output,
                      "--model-description", "PC-adjusted linear regression")
         self.assertEqual(result.returncode, 0, result.stderr)
+        with Image.open(output) as image:
+            self.assertEqual(image.size, (3000, 1500))
         self.assertIn("Only 1 valid tests", result.stderr)
         self.assertIn("completeness cannot be verified", result.stderr)
         report = json.loads(Path(str(output) + ".json").read_text())
@@ -70,6 +122,7 @@ class PlotTests(unittest.TestCase):
         groups.write_text("FID IID group\nb 2 South\na 1 North\n")
         args = SimpleNamespace(input=self.input, groups=groups, x_pc=1, y_pc=2, title=None)
         fig = pca_plot(args)
+        self.assertEqual(to_hex(fig.axes[0].collections[0].get_facecolors()[0]), "#0072b2")
         np.testing.assert_equal(fig.axes[0].collections[0].get_offsets(), [[1., 2.]])
         groups.write_text("FID IID group\nb 2 South\n")
         with self.assertRaisesRegex(ValueError, "every PCA sample"):
@@ -90,6 +143,7 @@ class PlotTests(unittest.TestCase):
                               "c,B,NA,2\nd,B,4,2\n")
         args = SimpleNamespace(input=self.input, marker="snp", trait_label="Weight (g)", title=None)
         fig = genotype_plot(args)
+        self.assertEqual(to_hex(fig.axes[0].collections[1].get_facecolors()[0]), "#e69f00")
         self.assertEqual([t.get_text() for t in fig.axes[0].get_xticklabels()],
                          ["0\nn=1", "1\nn=1", "2\nn=1"])
         self.input.write_text(self.input.read_text().replace(",B,", ",A,"))
