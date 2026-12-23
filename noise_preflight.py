@@ -4,6 +4,7 @@ import argparse
 import csv
 import json
 import math
+import sys
 from collections import Counter, defaultdict
 from pathlib import Path
 from statistics import median, stdev
@@ -187,12 +188,18 @@ def genotype(args, phenotype_report, metadata):
         value = effects.get(key)
         index = sum(value >= cut for cut in args.trait_cut) if value is not None else None
         strata["phenotype_interval", str(index) if index is not None else "<missing>"].append(call)
-    return dict(ploidy=args.ploidy, phenotype_cuts=args.trait_cut,
-                quality_grouping="Calls use optional batch/origin columns, then phenotype metadata.",
-                thresholds=dict(DP=args.min_dp, GQ=args.min_gq, confidence=args.min_confidence),
-                variants={key: call_summary(args, calls) for key, calls in variants.items()},
-                strata=[dict(field=field, level=level, **call_summary(args, calls))
-                        for (field, level), calls in sorted(strata.items())])
+    if not variants:
+        raise ValueError(f"{args.calls}: no genotype call records (expected at least one data row)")
+    report = dict(ploidy=args.ploidy, phenotype_cuts=args.trait_cut,
+                  quality_grouping="Calls use optional batch/origin columns, then phenotype metadata.",
+                  thresholds=dict(DP=args.min_dp, GQ=args.min_gq, confidence=args.min_confidence),
+                  variants={key: call_summary(args, calls) for key, calls in variants.items()},
+                  strata=[dict(field=field, level=level, **call_summary(args, calls))
+                          for (field, level), calls in sorted(strata.items())])
+    if not any(variant["dosage"]["observed"] for variant in report["variants"].values()):
+        report["quality_warning"] = ("No valid hard calls: all dosages are missing. "
+                                     "Genotype quality could not be evaluated.")
+    return report
 
 
 def call_summary(args, calls):
@@ -233,6 +240,9 @@ def main():
         report, metadata = phenotype(args)
         if args.calls:
             report["genotype"] = genotype(args, report, metadata)
+            warning = report["genotype"].get("quality_warning")
+            if warning:
+                print(f"Warning: {args.calls}: {warning}", file=sys.stderr)
         content = json.dumps(report, indent=2, allow_nan=False)
         with args.out.open("x", encoding="utf-8") as stream:
             stream.write(content + "\n")

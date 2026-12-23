@@ -1,6 +1,7 @@
 """Read and plot numeric matrices and PLINK linkage disequilibrium tables."""
 import csv
 import math
+import warnings
 from argparse import Namespace
 from collections.abc import Iterator
 from dataclasses import dataclass
@@ -102,6 +103,15 @@ def _ld(path: Path) -> HeatmapData:
     if any(header.count(name) != 1 for name in required):
         raise ValueError("PLINK LD header must contain unique SNP_A, SNP_B and R2 columns")
     first, second, r_squared = (header.index(name) for name in required)
+    coordinate_columns = []
+    for side, snp_column in (("A", first), ("B", second)):
+        for field in ("CHR", "BP"):
+            name = f"{field}_{side}"
+            if header.count(name) > 1:
+                raise ValueError(f"PLINK LD header contains duplicate {name} columns")
+            if name in header:
+                coordinate_columns.append((snp_column, field, header.index(name)))
+    coordinates = {}
     snps = {}
     pairs = {}
     for line_no, row in reader:
@@ -115,18 +125,46 @@ def _ld(path: Path) -> HeatmapData:
         b = snps.setdefault(row[second], len(snps))
         if len(snps) > MAX_LD_SNPS:
             raise ValueError(f"LD heatmap supports up to {MAX_LD_SNPS:,} SNPs; use a smaller genomic window")
+        for snp_column, field, column in coordinate_columns:
+            snp, token = row[snp_column], row[column]
+            if token.upper() in {".", "NA", "NAN"}:
+                continue
+            if field == "BP" and not token.isdecimal():
+                raise ValueError(f"{location}: invalid BP coordinate {token!r} for SNP {snp!r}")
+            coordinate = int(token) if field == "BP" else token
+            previous = coordinates.setdefault((snp, field), coordinate)
+            if previous != coordinate:
+                raise ValueError(f"{location}: conflicting {field} coordinate for SNP {snp!r}: "
+                                 f"{previous!r} and {coordinate!r}")
         key = min(a, b), max(a, b)
         if (a == b and value != 1) or (key in pairs and pairs[key] != value):
             raise ValueError(f"{location}: conflicting LD R2 for {row[first]!r} and {row[second]!r}")
         pairs[key] = value
     if not snps:
         raise ValueError("PLINK LD table contains no data rows")
+
+    def genomic_key(snp):
+        chrom = coordinates[snp, "CHR"]
+        number = chrom[3:] if chrom.lower().startswith("chr") else chrom
+        chrom_key = (0, int(number), chrom) if number.isdecimal() else (1, chrom)
+        return chrom_key, coordinates[snp, "BP"], snp
+
+    labels = list(snps)
+    if len(coordinates) == 2 * len(snps):
+        labels.sort(key=genomic_key)
+    else:
+        warnings.warn(f"{path}: LD coordinates are incomplete; axis order is unverified "
+                      "and follows first SNP appearance", stacklevel=3)
+
+    matrix_indices = [0] * len(snps)
+    for index, snp in enumerate(labels):
+        matrix_indices[snps[snp]] = index
     shape = (len(snps), len(snps))
     grid = np.full(shape, np.nan)
     np.fill_diagonal(grid, 1)
     for (a, b), value in pairs.items():
-        grid[a, b] = grid[b, a] = value
-    labels = list(snps)
+        i, j = matrix_indices[a], matrix_indices[b]
+        grid[i, j] = grid[j, i] = value
     return HeatmapData(grid, np.isnan(grid), labels, labels, "ld")
 
 

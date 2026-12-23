@@ -4,8 +4,9 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 
-from noise_preflight import adjusted_means
+from noise_preflight import adjusted_means, genotype
 
 
 class NoisePreflightTests(unittest.TestCase):
@@ -43,3 +44,48 @@ class NoisePreflightTests(unittest.TestCase):
             self.assertEqual(variant["dosage_counts"]["4"], 1)
             self.assertEqual(variant["dosage"]["missing_fraction"], .5)
             self.assertEqual(variant["confidence"]["low_fraction"], 1)
+
+    def test_genotype_rejects_header_only_calls(self):
+        with tempfile.TemporaryDirectory() as folder:
+            calls = Path(folder) / "calls.tsv"
+            calls.write_text("FID\tIID\tvariant\tdosage\n", encoding="utf-8")
+            args = SimpleNamespace(calls=calls, ploidy=2, trait_cut=[], min_dp=8,
+                                   min_gq=20, min_confidence=.9)
+            with self.assertRaisesRegex(ValueError, "calls.tsv: no genotype call records"):
+                genotype(args, {"effects": []}, {})
+
+    def test_calls_cli_distinguishes_empty_all_missing_and_phenotype_only(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            pheno, calls, out = (root / name for name in ("p.tsv", "calls.tsv", "out.json"))
+            pheno.write_text("FID\tIID\ty\nF\tA\t1\nF\tB\t2\n", encoding="utf-8")
+            header = "FID\tIID\tvariant\tdosage\tDP\n"
+            command = [sys.executable, "noise_preflight.py", "--pheno", str(pheno),
+                       "--trait", "y", "--out", str(out)]
+
+            calls.write_text(header, encoding="utf-8")
+            with_calls = command + ["--calls", str(calls)]
+            result = subprocess.run(with_calls, capture_output=True, text=True)
+            self.assertEqual(result.returncode, 2)
+            self.assertIn("no genotype call records", result.stderr)
+            self.assertFalse(out.exists())
+
+            calls.write_text(header + "F\tA\tm1\t.\t31\nF\tB\tm1\tNA\t42\n", encoding="utf-8")
+            result = subprocess.run(with_calls, capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn("No valid hard calls", result.stderr)
+            report = json.loads(out.read_text(encoding="utf-8"))["genotype"]
+            self.assertIn("No valid hard calls", report["quality_warning"])
+            for group in (report["variants"]["m1"], report["strata"][0]):
+                self.assertEqual(group["dosage"]["n"], 2)
+                self.assertEqual(group["dosage"]["observed"], 0)
+                self.assertEqual(group["dosage"]["missing_fraction"], 1)
+                self.assertEqual(group["DP"]["evaluated_called"], 0)
+                self.assertIsNone(group["DP"]["low_fraction"])
+
+            phenotype_out = root / "phenotype.json"
+            result = subprocess.run(command[:-1] + [str(phenotype_out)], capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            phenotype = json.loads(phenotype_out.read_text(encoding="utf-8"))
+            self.assertNotIn("genotype", phenotype)
+            self.assertEqual(len(phenotype["effects"]), 2)
