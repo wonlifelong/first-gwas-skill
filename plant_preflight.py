@@ -47,6 +47,8 @@ def parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
     parser.add_argument("--bfile", required=True, help="PLINK BED/BIM/FAM prefix")
     parser.add_argument("--species", help="Declared species name")
     parser.add_argument("--reference", help="Declared reference assembly name and version")
+    parser.add_argument("--representation", choices=["diploid", "diploid-subgenome", "unsplit", "autopolyploid"])
+    parser.add_argument("--subgenome-info", type=Path, help="JSON evidence for diploid-subgenome calls")
     parser.add_argument("--ploidy", type=int, help="Declared number of chromosome sets")
     parser.add_argument("--chr-count", type=int, help="Expected number of nuclear chromosomes "
                         "in the reference assembly")
@@ -102,6 +104,23 @@ def preflight(args: argparse.Namespace, report: dict[str, Any]) -> None:
     else:
         unverified.append("Population design and relatedness were not supplied or assessed.")
 
+    declared.update(representation=args.representation, input_ploidy=2)
+    if args.representation == "diploid-subgenome":
+        if not args.ploidy or args.ploidy <= 2 or not args.subgenome_info:
+            raise ValueError("diploid-subgenome requires material ploidy > 2 and --subgenome-info")
+        info = json.loads(args.subgenome_info.read_text(encoding="utf-8-sig"))
+        required = ("subgenome", "reference", "calling_basis", "ambiguity_exclusions")
+        if not isinstance(info, dict) or any(not isinstance(info.get(k), str) or not info[k].strip()
+                                             for k in required):
+            raise ValueError("Expected nonempty evidence fields: " + ", ".join(required))
+        if args.reference and info["reference"] != args.reference:
+            raise ValueError("Conflicting subgenome reference")
+        declared["subgenome_info"] = info
+        unverified.append("Subgenome specificity is user-declared. Define a study-wide testing family.")
+    elif args.representation in ("unsplit", "autopolyploid") or args.ploidy not in (None, 2):
+        raise ValueError("Unsplit polyploid BED is unsupported. Use polyploid.py for autopolyploid dosage.")
+    elif args.subgenome_info:
+        raise ValueError("--subgenome-info requires --representation diploid-subgenome")
     expected = check_expectations(args, errors, warnings)
     if args.pheno:
         audit = audit_inputs(args)

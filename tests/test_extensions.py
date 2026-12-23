@@ -127,7 +127,7 @@ class ExtensionTests(unittest.TestCase):
         prefix.with_suffix('.bim').write_text('1 rs1 0 100 A G\n')
         prefix.with_suffix('.bed').write_bytes(bytes([108, 27, 1, 0, 0]))
         output = self.root/'run'
-        args = argparse.Namespace(bfile=str(prefix), out=output, gemma='gemma', threads=1,
+        args = argparse.Namespace(bfile=str(prefix), out=output, gemma='gemma', threads=3,
                                   pcs=1, transform='int', threshold=5e-8)
         calls = []
         def external(command, **kwargs):
@@ -148,6 +148,10 @@ class ExtensionTests(unittest.TestCase):
             gemma_backend.run_gemma(args, report, '/bin/plink', 'PLINK v1.90')
         self.assertEqual(prefix.with_suffix('.fam').read_text(), fam)
         self.assertEqual((output/'gemma.covariates.txt').read_text().splitlines()[0], '1.0 0.0')
+        plink_calls = [cmd for cmd in calls if cmd[0] == '/bin/plink' and '--bfile' in cmd]
+        self.assertEqual(len(plink_calls), 3)
+        for cmd in plink_calls:
+            self.assertEqual(cmd[cmd.index('--threads') + 1], '3')
         self.assertTrue(any('-gk' in c for c in calls))
         self.assertTrue(any('-lmm' in c and '-c' in c and '-k' in c for c in calls))
         self.assertTrue(all('--genome' not in c for c in calls))
@@ -216,8 +220,14 @@ class ExtensionTests(unittest.TestCase):
         with patch.object(sys, 'argv', argv):
             return gwas.parse_args()
 
+    def test_slurm_profile_model_defaults_and_override(self):
+        self.assertEqual(self.slurm_args().model, 'logistic')
+        self.assertEqual(self.slurm_args('--profile', 'agriculture').model, 'linear')
+        self.assertEqual(self.slurm_args('--profile', 'agriculture', '--model', 'logistic').model,
+                         'logistic')
+
     def test_slurm_resources_quoting_and_no_submission(self):
-        result = cluster.generate_slurm(self.slurm_args('--cpus', '4', '--mem-gb', '12', '--backend', 'gemma'))
+        result = cluster.generate_slurm(self.slurm_args('--cpus', '4', '--mem-gb', '12', '--model', 'linear', '--backend', 'gemma'))
         text = (self.root/'job.sbatch').read_text()
         self.assertIn('set -euo pipefail', text)
         self.assertIn('#SBATCH --mem=12G', text)

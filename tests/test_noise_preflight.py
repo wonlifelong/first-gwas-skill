@@ -45,6 +45,24 @@ class NoisePreflightTests(unittest.TestCase):
             self.assertEqual(variant["dosage"]["missing_fraction"], .5)
             self.assertEqual(variant["confidence"]["low_fraction"], 1)
 
+    def test_auto_unequal_repeats_without_factors_and_nested_output(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            pheno = root / "p.tsv"
+            pheno.write_text("FID\tIID\ty\nF\tA\t1\nF\tA\t5\nF\tB\t7\n")
+            out = root / "new" / "nested" / "report.json"
+            cmd = [sys.executable, "noise_preflight.py", "--pheno", str(pheno),
+                   "--trait", "y", "--out", str(out)]
+            subprocess.run(cmd, check=True)
+            original = out.read_bytes()
+            report = json.loads(original)
+            self.assertEqual(report["estimate_type"], "mean")
+            a, b = report["effects"]
+            self.assertAlmostEqual(a["se"], 2)
+            self.assertEqual((b["n"], b["estimate"], b["se"]), (1, 7, None))
+            self.assertNotEqual(subprocess.run(cmd, capture_output=True).returncode, 0)
+            self.assertEqual(out.read_bytes(), original)
+
     def test_genotype_rejects_header_only_calls(self):
         with tempfile.TemporaryDirectory() as folder:
             calls = Path(folder) / "calls.tsv"

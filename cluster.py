@@ -22,7 +22,7 @@ def add_slurm_parser(sub):
     p.add_argument("--partition")
     p.add_argument("--job-name", default="gwas")
     p.add_argument("--backend", choices=["plink", "gemma"], default="plink")
-    p.add_argument("--model", choices=["linear", "logistic"], default="linear")
+    p.add_argument("--model", choices=["linear", "logistic"], default=None)
     p.add_argument("--transform", choices=["none", "int"], default="none")
     add_options(p)
     p.add_argument("--covar")

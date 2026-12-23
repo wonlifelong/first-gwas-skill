@@ -216,11 +216,18 @@ class InputAuditTests(unittest.TestCase):
         self.assertEqual(report["missing_trait"], 2)
         self.assertEqual(report["complete_samples"], 2)
         covariates = self.prefix.with_suffix(".covar")
-        covariates.write_text("FID\tIID\tPC1\nc\tc\t-9.0\nd\td\t\n", encoding="utf-8")
+        covariates.write_text("FID\tIID\tPC1\nc\tc\tNA\nd\td\t\n", encoding="utf-8")
         report = self.audit("linear", "--covar", covariates, "--covar-cols", "PC1",
                             expected_code=1)
         self.assertEqual(report["complete_samples"], 0)
         self.assertIn("No samples with complete", report["error"])
+
+    def test_minus_nine_is_a_valid_covariate(self):
+        self.phenotype.write_text("FID IID trait\na a 1\nb b 2\nc c 3\nd d 4\n")
+        path = self.prefix.with_suffix(".covar")
+        path.write_text("FID IID temp\na a -9.0\nb b 0\nc c 1\nd d 2\n")
+        report = self.audit("linear", "--covar", path, "--covar-cols", "temp")
+        self.assertEqual(report["complete_samples"], 4)
 
     def test_zero_matches_and_unusable_traits_fail_with_counts(self):
         for model, rows, matched, complete, message in (

@@ -122,10 +122,9 @@ def phenotype(args):
         groups[key].append(value)
     if not groups:
         raise ValueError("No finite phenotype observations")
-    counts = {len(values) for values in groups.values()}
     varying_factors = [field for field in factors if len({row[field] for _, _, row in observations}) > 1]
     adjusted = args.method == "adjusted" or (
-        args.method == "auto" and (varying_factors or len(counts) > 1))
+        args.method == "auto" and bool(varying_factors))
     estimation_error = None
     if adjusted:
         try:
@@ -244,6 +243,7 @@ def main():
             if warning:
                 print(f"Warning: {args.calls}: {warning}", file=sys.stderr)
         content = json.dumps(report, indent=2, allow_nan=False)
+        args.out.parent.mkdir(parents=True, exist_ok=True)
         with args.out.open("x", encoding="utf-8") as stream:
             stream.write(content + "\n")
         if report["estimation_error"]:

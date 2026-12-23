@@ -1,3 +1,72 @@
+## Microbial ecological associations
+
+These two routes use UTF-8 TSV inputs and separate output directories. Both
+accept `preflight` without external executables. Replace it with `run` and
+choose a **new** directory for fitting. Neither route uses BED, PLINK, HWE
+or diploid heterozygosity filters. The examples use synthetic data.
+
+### Nonpathogenic isolates
+
+```sh
+python microbe_isolate.py preflight \
+  --features tests/fixtures/microbe/pav.tsv --feature-format pav \
+  --phenotypes tests/fixtures/microbe/traits.tsv --trait height \
+  --trait-type quantitative --model lmm \
+  --structure tests/fixtures/microbe/kinship.tsv --structure-format kinship \
+  --out isolate-check
+```
+
+The first column is `feature_id`, followed by unique isolate IDs. Use 0, 1
+or NA. Missing features are excluded before fitting. For confirmed haploid
+SNPs, a dot also means missing. Sample tables begin with `sample_id` or
+`isolate_id`. All sample sets must match, including both structure axes.
+Optional `--covariates FILE` supplies numeric columns. Set `--min-carriers`
+to require that many carriers and noncarriers (default 1).
+
+Use pyseer 1.4.2 in a dedicated environment for quantitative PAV LMM with
+kinship. Unitig, SNP, fixed effects and binary traits are preflight only.
+Binary LMM is rejected. Use distance matrices with fixed-effect preflight.
+`isolate.tsv` reports FEATURE_ID, P, BETA, N and STATUS. Review feature QC,
+pattern counts and pyseer notes before interpreting correlated signals.
+
+### Community abundance and environmental exposure
+
+```sh
+python microbe_abundance.py preflight \
+  --abundance tests/fixtures/microbe/asv.tsv --input-type count \
+  --metadata tests/fixtures/microbe/metadata.tsv --exposure temp \
+  --covariates batch --random-effects site --normalization tss --transform log \
+  --out community-check
+```
+
+Both tables have a unique `sample_id` first and one row per sample.
+Declare nonnegative integer `count` or `relative` fractions summing to one.
+Selected metadata fields use NA for missing values. Review exclusions and
+the prevalence threshold (`--min-prevalence 0.1`). The default batch check
+recognizes batch or sequencing_batch. Use `--batch NAME` for another field.
+Include batch explicitly in covariates to adjust for it. Numeric exposures
+use a per-unit contrast. Categorical exposures use the first sorted level
+as baseline unless `--reference LEVEL` is given. Supplying a reference
+also treats numeric codes as categories.
+
+Use Rscript with Maaslin2 1.15.1. The default is TSS with LOG. For CLR use
+`--normalization clr --transform none` (package adds 1 before CLR).
+`abundance.tsv` reports FEATURE, EXPOSURE, CONTRAST, BETA, P, Q, N and STATUS.
+Keep the backend Q across fitted terms. Never apply BH again. Relative
+associations cannot establish changes in absolute microbial load.
+
+### Plots
+
+For runs saved to `isolate-run` and `community-run`, keep each complete
+result beside its original report. QQ validates its hash and test counts.
+
+```sh
+python plot.py qq --input-format microbe --input isolate-run/isolate.tsv --out isolate-qq.svg
+python plot.py qq --input-format microbe --input community-run/abundance.tsv --out community-qq.svg
+python plot.py heatmap --input tests/fixtures/microbe/asv.tsv --labels both --out asv.svg
+python plot.py heatmap --input-format effects --input community-run/abundance.tsv --out effects.svg
+```
+
 ## Agricultural GWAS configuration
 
 Use the explicit agriculture profile for diploid plant data encoded as 0/1/2

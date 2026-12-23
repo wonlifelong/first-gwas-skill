@@ -1,5 +1,6 @@
 """Plot PLINK 1.9 results and candidate SNP data. Requires NumPy and Matplotlib."""
 import argparse
+from decimal import Decimal
 import hashlib
 import json
 import math
@@ -14,6 +15,7 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import numpy as np
 
+import plot_theme as theme
 from audit import sample_table
 from chord import chord_plot
 from heatmap import heatmap_plot
@@ -50,21 +52,34 @@ def qq_messages(count):
 
 
 def association_plot(args, metadata=None):
-    rows, skipped = association(args.input)
-    p = np.array([row[2] for row in rows])
+    microbial = args.kind == "qq" and getattr(args, "input_format", None) == "microbe"
+    if microbial:
+        from microbe_io import probability, results
+        report = json.loads((args.input.parent/"report.json").read_text(encoding="utf8"))
+        if not report.get("published") or report.get("result_sha256") != file_digest(args.input):
+            raise ValueError("QQ requires the complete published microbial table and its report")
+        rows = list(results(args.input, ["P", "STATUS"]))
+        p = np.array([Decimal(probability(row["P"])) for row in rows if row["STATUS"] == "ok"])
+        if not len(p) or len(rows) != report["planned_tests"] or len(p) != report["valid_tests"]:
+            raise ValueError("Incomplete or empty microbial test family")
+        skipped = len(rows)-len(p)
+    else:
+        rows, skipped = association(args.input)
+        p = np.array([row[2] for row in rows])
+    family = "microbial" if microbial else "ADD"
     zero_count = int((p == 0).sum())
     if metadata is not None:
         metadata["association_counts"] = {
-            "valid_additive_tests": len(rows), "missing_p": skipped, "zero_p": zero_count}
+            ("valid_microbe_tests" if microbial else "valid_additive_tests"): len(p), "missing_p": skipped, "zero_p": zero_count}
         if args.kind == "qq":
-            metadata["warnings"] = qq_messages(len(rows))
+            metadata["warnings"] = qq_messages(len(p))
     observed = np.array([-float(value.log10()) if value else -math.log10(np.nextafter(0., 1.)) for value in p])
     fig, ax = plt.subplots(figsize=(10, 5), layout="constrained")
     if args.kind == "qq":
         expected = -np.log10((np.arange(len(p)) + .5) / len(p))
-        ax.scatter(expected, np.sort(observed)[::-1], s=12, color="#11766e")
+        ax.scatter(expected, np.sort(observed)[::-1], s=12, color=theme.PRIMARY_TEAL)
         limit = max(expected.max(), observed.max())
-        ax.plot([0, limit], [0, limit], color="#666666", linestyle="--")
+        ax.plot([0, limit], [0, limit], color=theme.NEUTRAL_GRAY, linestyle="--")
         ax.set(xlabel="Expected -log10(P)", ylabel="Observed -log10(P)")
     else:
         chromosomes = sorted(set(row[0] for row in rows),
@@ -75,22 +90,23 @@ def association_plot(args, metadata=None):
             selected = np.array([row[0] == chrom for row in rows])
             bp = np.array([row[1] for row in rows])[selected]
             ax.scatter(bp + offset, observed[selected], s=10,
-                       color=["#35698f", "#11766e"][index % 2], rasterized=True)
+                       color=[theme.PRIMARY_STEEL, theme.PRIMARY_TEAL][index % 2], rasterized=True)
             ticks.append(offset + (bp.min() + bp.max()) / 2)
             offset += max(int(bp.max()), 1) * 1.04
         ax.set_xticks(ticks, chromosomes, rotation=45)
         ax.set(xlabel="Chromosome", ylabel="-log10(P)")
-        ax.axhline(-math.log10(args.threshold), color="#9b3b39", linestyle="--",
+        ax.axhline(-math.log10(args.threshold), color=theme.THRESHOLD_RED, linestyle="--",
                    label=f"P = {args.threshold:g}")
         ax.legend()
     ax.set_title(args.title or args.kind.upper())
-    caption = (f"{len(rows):,} valid ADD tests; {skipped:,} missing P values; "
+    caption = (f"{len(p):,} valid {family} tests; {skipped:,} missing P values; "
                f"{zero_count} zero P values capped at the floating-point limit")
     if args.kind == "qq":
         caption += "\nUse all tested markers from one analysis; input completeness is unverified."
-        for message in qq_messages(len(rows)):
+        for message in qq_messages(len(p)):
             print("Warning: " + message, file=sys.stderr)
-    fig.supxlabel(caption, fontsize=9)
+    fig.supxlabel(caption, fontsize=theme.TICK_SIZE)
+    theme.apply_publication_style(ax, grid=True)
     return fig
 
 
@@ -117,10 +133,15 @@ def provenance(args):
     for key, value in parameters.items():
         if key != "kind" and value is not None:
             command.extend(["--" + key.replace("_", "-"), str(value)])
-    helpers = ["gwas.py", "audit.py", "stress.py", "regional.py", "annotate.py"]
+    helpers = ["gwas.py", "audit.py", "stress.py", "regional.py", "annotate.py", "io_utils.py", "plot_theme.py"]
+    if getattr(args, "input_format", None) in {"microbe", "effects"}:
+        helpers.append("microbe_io.py")
+        if args.input_format == "microbe":
+            sources["report"] = {"name": "report.json", "sha256": file_digest(args.input.parent/"report.json")}
     if args.kind in {"chord", "heatmap"}:
         helpers.append(f"{args.kind}.py")
     return {
+        "theme_version": theme.THEME_VERSION, "dpi": args.dpi,
         "created_utc": datetime.now(timezone.utc).isoformat(),
         "sources": sources, "parameters": parameters,
         "command_argv_using_basenames": command,
@@ -172,16 +193,21 @@ def pca_plot(args):
             raise ValueError("Group table must contain a nonempty group for every PCA sample")
         groups = [table[key][0] for key in samples]
     fig, ax = plt.subplots(figsize=(7, 5), layout="constrained")
-    for group in sorted(set(groups)):
+    labels = sorted(set(groups))
+    for group, color in zip(labels, theme.discrete_palette(len(labels))):
         mask = np.array(groups) == group
-        ax.scatter(xy[mask, 0], xy[mask, 1], s=22, alpha=.8, label=f"{group} (n={mask.sum()})")
+        ax.scatter(xy[mask, 0], xy[mask, 1], s=22, color=color, alpha=.8, label=f"{group} (n={mask.sum()})")
     ax.set(xlabel=f"PC{args.x_pc}", ylabel=f"PC{args.y_pc}", title=args.title or "Sample structure")
-    ax.legend(fontsize=9, loc="upper left", bbox_to_anchor=(1, 1))
+    ax.legend(fontsize=theme.TICK_SIZE, loc="upper left", bbox_to_anchor=(1, 1))
+    theme.apply_publication_style(ax, grid=True)
     return fig
 
 
 def genotype_plot(args):
-    groups, trait, loci = read_input(args.input, min_groups=1)
+    ploidy = getattr(args, "ploidy", 2)
+    if ploidy < 2:
+        raise ValueError("--ploidy must be at least 2")
+    groups, trait, loci = read_input(args.input, min_groups=1, ploidy=ploidy)
     if args.marker not in loci:
         raise ValueError(f"Unknown marker: {args.marker}")
     dosage = loci[args.marker]
@@ -191,21 +217,23 @@ def genotype_plot(args):
     fig, ax = plt.subplots(figsize=(7, 5), layout="constrained")
     counts = []
     rng = np.random.default_rng(2026)
-    for dose in range(3):
+    for dose in range(ploidy + 1):
         mask = valid & (dosage == dose)
         counts.append(int(mask.sum()))
         if mask.any():
             ax.boxplot([trait[mask]], positions=[dose], widths=.4, showfliers=False)
-    for group in sorted(set(groups[valid])):
+    labels = sorted(set(groups[valid]))
+    for group, color in zip(labels, theme.discrete_palette(len(labels))):
         mask = valid & (groups == group)
         ax.scatter(dosage[mask] + rng.uniform(-.12, .12, mask.sum()), trait[mask],
-                   s=16, alpha=.65, label=group)
-    ax.set_xticks(range(3), [f"{dose}\nn={count}" for dose, count in enumerate(counts)])
+                   s=16, color=color, alpha=.65, label=group)
+    ax.set_xticks(range(ploidy + 1), [f"{dose}\nn={count}" for dose, count in enumerate(counts)])
     ax.set(xlabel="Counted-allele dosage", ylabel=args.trait_label,
            title=args.title or args.marker)
-    ax.legend(fontsize=9, loc="upper left", bbox_to_anchor=(1, 1))
+    ax.legend(fontsize=theme.TICK_SIZE, loc="upper left", bbox_to_anchor=(1, 1))
     fig.supxlabel("Raw complete-case trait values; boxes and points show unadjusted distributions.",
-                  fontsize=9)
+                  fontsize=theme.TICK_SIZE)
+    theme.apply_publication_style(ax, grid=True)
     return fig
 
 
@@ -226,22 +254,23 @@ def sensitivity_plot(args):
         labels.append(f"{group} (n={estimate['n']}; supported draws {supported}/{report['draws']})")
         interval = item["random_effect_range"]
         if interval is not None:
-            ax.plot(interval, [y, y], color="#35698f", linewidth=4)
+            ax.plot(interval, [y, y], color=theme.PRIMARY_STEEL, linewidth=4)
         if estimate["beta"] is not None:
-            ax.scatter(estimate["beta"], y, color="#11766e",
+            ax.scatter(estimate["beta"], y, color=theme.PRIMARY_TEAL,
                        marker="o" if estimate["status"] == "ok" else "x", zorder=3)
         else:
             ax.text(.98, y, "Not estimable", transform=ax.get_yaxis_transform(),
-                    ha="right", fontsize=9)
+                    ha="right", fontsize=theme.TICK_SIZE)
     if locus["full"]["beta"] is not None:
-        ax.axvline(locus["full"]["beta"], color="#666666", linestyle="--", label="Full fit")
+        ax.axvline(locus["full"]["beta"], color=theme.NEUTRAL_GRAY, linestyle="--", label="Full fit")
         ax.legend(loc="upper left", bbox_to_anchor=(1, 1))
     ax.set_yticks(range(len(labels)), labels)
     ax.invert_yaxis()
     ax.set(xlabel=f"Effect on {args.trait_label} per counted allele",
            ylabel="Omitted group", title=args.title or args.marker)
     fig.supxlabel("Bars: empirical random-deletion range (2.5th–97.5th percentiles).\n"
-                  "Dot: supported fit; cross: descriptive slope with inference suppressed.", fontsize=9)
+                  "Dot: supported fit; cross: descriptive slope with inference suppressed.", fontsize=theme.TICK_SIZE)
+    theme.apply_publication_style(ax, grid=True)
     return fig
 
 
@@ -253,13 +282,16 @@ def main():
         command.add_argument("--input", type=Path, required=True)
         command.add_argument("--out", type=Path, required=True, help="New PNG, PDF or SVG file")
         command.add_argument("--title")
+        command.add_argument("--dpi", type=int, default=theme.DEFAULT_DPI, help="Export resolution (default 300)")
         command.add_argument("--model-description", default="unspecified",
                              help="Optional description of the upstream analysis for provenance")
         if kind == "chord":
             command.add_argument("--input-format", choices=["auto", "matrix", "edges"], default="auto")
             command.add_argument("--max-sectors", type=int, default=15)
+        if kind == "qq":
+            command.add_argument("--input-format", choices=["association", "microbe"], default="association")
         if kind == "heatmap":
-            command.add_argument("--input-format", choices=["auto", "matrix", "ld"], default="auto")
+            command.add_argument("--input-format", choices=["auto", "matrix", "ld", "effects"], default="auto")
             command.add_argument("--labels", choices=["none", "rows", "columns", "both"], default="none")
             command.add_argument("--triangle", choices=["full", "upper", "lower"], default="full")
             command.add_argument("--scale", choices=["auto", "correlation", "sequential"], default="auto")
@@ -275,12 +307,16 @@ def main():
             command.add_argument("--groups", type=Path, help="Whitespace/TSV table with FID IID group")
             command.add_argument("--x-pc", type=int, default=1)
             command.add_argument("--y-pc", type=int, default=2)
+        if kind == "genotype":
+            command.add_argument("--ploidy", type=int, default=2)
         if kind in ("genotype", "sensitivity"):
             command.add_argument("--marker", required=True)
             command.add_argument("--trait-label", default="Trait")
     args = parser.parse_args()
     fig = None
     try:
+        if args.dpi <= 0:
+            raise ValueError("--dpi must be positive")
         if args.out.suffix.lower() not in {".png", ".pdf", ".svg"}:
             raise ValueError("Output extension must be PNG, PDF or SVG")
         if args.out.exists():
@@ -312,7 +348,7 @@ def main():
                 created.append(sidecar)
                 with args.out.open("xb") as stream:
                     created.append(args.out)
-                    fig.savefig(stream, format=args.out.suffix[1:].lower(), dpi=180,
+                    fig.savefig(stream, format=args.out.suffix[1:].lower(), dpi=args.dpi,
                                 **({"bbox_inches": "tight"} if args.kind in {"chord", "heatmap"} else {}))
                 metadata["output"] = {"name": args.out.name, "sha256": file_digest(args.out)}
                 json.dump(metadata, record, indent=2, allow_nan=False)

@@ -35,6 +35,7 @@ def adjust(
     if output.exists() or output.is_symlink():
         raise ValueError("Adjusted output already exists")
     added = ["P_BONFERRONI", "P_BH"]
+    output.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix=".correction-", dir=output.parent) as directory:
         temporary = Path(directory)
         db = sqlite3.connect(temporary / "sort.sqlite")

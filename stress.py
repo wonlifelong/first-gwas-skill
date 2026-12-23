@@ -161,7 +161,7 @@ def adjust_interactions(results):
         test["p_holm"] = last
 
 
-def read_input(path, min_groups=2):
+def read_input(path, min_groups=2, *, ploidy=2):
     with path.open(newline="", encoding="utf-8-sig") as stream:
         table = csv.DictReader(stream)
         required = {"sample_id", "group", "trait"}
@@ -187,8 +187,9 @@ def read_input(path, min_groups=2):
         raise ValueError("Infinite values are invalid")
     for locus in loci:
         values = columns[locus]
-        if not np.isin(values[np.isfinite(values)], [0, 1, 2]).all():
-            raise ValueError(f"{locus} needs allele counts 0, 1, 2 or missing")
+        observed = values[np.isfinite(values)]
+        if np.any((observed < 0) | (observed > ploidy) | (observed != np.floor(observed))):
+            raise ValueError(f"{locus} needs integer allele counts 0..{ploidy} or missing")
     groups = np.array([row["group"] for row in rows], dtype=str)
     if len(set(groups)) < min_groups:
         raise ValueError(f"At least {min_groups} groups are needed")

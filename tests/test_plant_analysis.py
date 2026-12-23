@@ -71,6 +71,13 @@ class PlantAnalysisTests(unittest.TestCase):
         self.assertEqual(report["covariate_samples"]["excluded"], 7)
         self.assertEqual((self.root/"covariates.keep.tsv").read_text(), "F\ti1\n")
 
+    def test_negative_covariate_and_missing_tokens(self):
+        path = self.root / "covar.tsv"
+        path.write_text("FID\tIID\tx\n" + "".join(
+            f"F\t{i}\t{x}\n" for i, x in enumerate(["-9", "", ".", "NA", "NAN"])))
+        args = argparse.Namespace(covar=path, covar_cols=["x"], pcs=0)
+        self.assertEqual(covariates.load(args), {("F", "0"): [-9.]})
+
     def test_covariate_nonfinite_duplicate_and_reserved_names(self):
         covar = self.root/"covar"
         args = argparse.Namespace(covar=covar, covar_cols=["x"], pcs=1)
@@ -132,6 +139,15 @@ class PlantAnalysisTests(unittest.TestCase):
         self.assertFalse(output.exists())
         self.assertFalse(list(self.root.glob(".correction-*")))
         self.assertEqual(multiple_testing.adjust(source, output)["valid_tests"], 2)
+
+    def test_nested_correction_output_is_exclusive(self):
+        source = self.root / "assoc"
+        source.write_text("SNP TEST P\na ADD .1\n")
+        output = self.root / "new" / "nested" / "adjusted.tsv"
+        multiple_testing.adjust(source, output)
+        self.assertIn("P_BH", output.read_text())
+        with self.assertRaisesRegex(ValueError, "already exists"):
+            multiple_testing.adjust(source, output)
 
     def test_correction_disk_duplicates_and_numeric_order(self):
         source, output = self.root/"assoc", self.root/"adjusted"

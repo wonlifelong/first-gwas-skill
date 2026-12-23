@@ -39,7 +39,7 @@ def external_phenotypes(args: Namespace) -> list[PhenotypeRow] | None:
         for line in stream:
             if line.strip():
                 key = tuple(line.split()[:2])
-                value = numeric_value(table[key][0]) if key in table else None
+                value = numeric_value(table[key][0], allow_plink_minus9=True) if key in table else None
                 if value is not None and not math.isfinite(value):
                     raise ValueError("Phenotypes must be finite or missing")
                 rows.append((key, value))
