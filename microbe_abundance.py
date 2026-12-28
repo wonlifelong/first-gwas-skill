@@ -2,6 +2,7 @@
 import argparse
 import math
 import subprocess
+import sys
 from collections import Counter
 from dataclasses import dataclass
 from decimal import Decimal
@@ -10,7 +11,7 @@ from pathlib import Path
 import numpy as np
 
 import microbe_assets
-from microbe_io import check_design, check_ids, cli, hashes, number, probability, publish, results, table, write_table
+from microbe_io import check_design, check_ids, cli, hashes, model_columns, number, probability, publish, results, table, write_table
 
 VERSION = "1.15.1"
 SCRIPT = Path(microbe_assets.__file__).with_name("maaslin2.R")
@@ -91,16 +92,37 @@ def _prepare(o: AbundanceOptions):
         return [metadata[key][fields.index(name)] for key in ids]
 
     fixed, contrasts = _encode(column(o.exposure), o.reference)
+    encoding = {f"x{i}": {"term": o.exposure, "contrast": contrast}
+                for i, contrast in enumerate(contrasts)}
+    batch_status = "not_checked"
+    batch_levels = None
+    warnings = ["Compositional effects reflect relative abundance, not absolute microbial load."]
     if batch == o.exposure:
         raise ValueError("Batch and exposure are confounded")
     if batch:
         groups = column(batch)
-        if len(set(groups)) > 1:
+        batch_levels = len(set(groups))
+        if batch_levels == 1:
+            batch_status = "single_level_no_adjustment_needed"
+        else:
             indicators = [[int(v == level) for v in groups] for level in sorted(set(groups))]
             if np.linalg.matrix_rank(np.array(indicators + fixed).T) < len(indicators)+len(fixed):
                 raise ValueError("Batch and exposure are confounded")
+            if batch in o.covariates:
+                batch_status = "fixed"
+            elif batch in o.random_effects:
+                batch_status = "random"
+            else:
+                batch_status = "unadjusted"
+                warning = (f"Batch checked but not adjusted (批次已检查，但未调整): {batch}. "
+                           f"Use --covariates {batch} or, for repeated groups, --random-effects {batch}.")
+                warnings.append(warning)
+                print(warning, file=sys.stderr)
     for name in o.covariates:
-        fixed.extend(_encode(column(name))[0])
+        columns, labels = _encode(column(name))
+        for label in labels:
+            encoding[f"x{len(encoding)}"] = {"term": name, "contrast": label}
+        fixed.extend(columns)
     check_design(fixed, n)
     random = []
     for name in o.random_effects:
@@ -109,6 +131,9 @@ def _prepare(o: AbundanceOptions):
         pattern = list(_codes(levels))
         if sum(v >= 2 for v in counts.values()) < 2 or pattern in random:
             raise ValueError("Random effects need independent repeated groups")
+        encoding[f"r{len(random)}"] = {
+            "term": name, "levels": {f"g{i}": level for level, i in zip(levels, pattern)}
+        }
         random.append(pattern)
     matrix = np.asarray([values[i] for i in ids])
     prevalence = (matrix > 0).mean(axis=0)
@@ -125,15 +150,80 @@ def _prepare(o: AbundanceOptions):
                                      for f, p, ok in zip(features, prevalence, keep) if not ok},
                   contrasts=contrasts, planned_tests=len(retained)*len(contrasts),
                   correction="Backend BH across fitted fixed effects; preserve qval without re-adjustment",
-                  batch_checked=batch, sample_ids=ids, normalization=o.normalization, transform=o.transform,
+                  batch_checked=batch, batch_adjusted=batch_status in ("fixed", "random"),
+                  batch_status=batch_status, batch_level_count=batch_levels,
+                  fixed_effects=[o.exposure, *o.covariates], random_effects=list(o.random_effects),
+                  encoding=encoding, sample_ids=ids, normalization=o.normalization, transform=o.transform,
                   zero_rule="half feature minimum positive before log2" if o.transform == "log" else None,
                   clr_pseudocount=1 if o.normalization == "clr" else None,
-                  warnings=["Compositional effects reflect relative abundance, not absolute microbial load."])
+                  singular_fit_status="pending" if random else "not_applicable",
+                  singular_features=[], singular_unassessed=[], fit_diagnostics={},
+                  nonconverged_features=[], failed_fit_features=[], convergence_unassessed=[],
+                  warnings=warnings)
     return report, matrix, fixed, random
 
 
 def preflight(options: AbundanceOptions) -> dict:
     return _prepare(options)[0]
+
+
+def _check_random_fits(out, report, features):
+    report["backend_diagnostic_sha256"] = hashes({
+        name: out/name for name in ("singularity.tsv", "convergence.tsv") if (out/name).is_file()
+    })
+    states = {}
+    try:
+        for row in results(out/"singularity.tsv", ["feature", "singular"]):
+            key, flag = row["feature"], row["singular"]
+            if key not in features or key in states or flag not in {"TRUE", "FALSE", "NA"}:
+                raise ValueError("Invalid or duplicate singularity record")
+            states[key] = flag
+    except (OSError, ValueError) as exc:
+        # An unreliable diagnostic table must not invalidate the original fits.
+        states.clear()
+        report["singular_diagnostic_error"] = str(exc)
+
+    singular = [name for key, name in features.items() if states.get(key) == "TRUE"]
+    unknown = [name for key, name in features.items() if states.get(key, "NA") == "NA"]
+    status = "unavailable" if len(unknown) == len(features) else "partial" if unknown else "complete"
+    report.update(singular_fit_status=status, singular_features=singular,
+                  singular_unassessed=unknown, singular_fit_method="lme4::isSingular(tol=1e-4)")
+    checks = {}
+    fields = ["feature", "convergence", "optimizer_code", "lme4_code", "detail"]
+    try:
+        for row in results(out/"convergence.tsv", fields):
+            key = row["feature"]
+            if (key not in features or key in checks or row["convergence"] not in
+                    {"converged", "nonconverged", "fit_failed", "unassessed"}):
+                raise ValueError("Invalid or duplicate convergence record")
+            checks[key] = {field: row[field] or None for field in fields[1:]}
+    except (OSError, ValueError) as exc:
+        checks.clear()
+        report["convergence_diagnostic_error"] = str(exc)
+
+    labels = {
+        "nonconverged": ("nonconverged_features", "Nonconverged (未收敛)"),
+        "fit_failed": ("failed_fit_features", "Fit failed (拟合失败)"),
+        "unassessed": ("convergence_unassessed", "Convergence unassessed (收敛状态未知)"),
+    }
+    for key, name in features.items():
+        flag = {"TRUE": True, "FALSE": False}.get(states.get(key))
+        check = checks.get(key, {"convergence": "unassessed"})
+        report["fit_diagnostics"][name] = dict(check, singular=flag)
+        problems = []
+        if flag:
+            problems.append("Singular random-effect fit (随机效应奇异拟合)")
+        elif flag is None and check["convergence"] != "fit_failed":
+            problems.append("Singularity unassessed (无法判断是否奇异)")
+        if check["convergence"] in labels:
+            field, label = labels[check["convergence"]]
+            report[field].append(name)
+            problems.append(label)
+        if problems:
+            reason = check.get("detail") or ""
+            warning = f"{name}: {', '.join(problems)}. {reason}".rstrip()
+            report["warnings"].append(warning)
+            print(warning, file=sys.stderr)
 
 
 def execute(options: AbundanceOptions) -> dict:
@@ -143,11 +233,11 @@ def execute(options: AbundanceOptions) -> dict:
         n = len(matrix)
         ids = [f"s{i}" for i in range(n)]
         features = {f"f{i}": key for i, key in enumerate(report["retained"])}
-        names = [f"x{i}" for i in range(len(fixed))]
+        names = [key for key in report["encoding"] if key.startswith("x")]
         contrasts = dict(zip(names, report["contrasts"]))
         write_table(out/"community.tsv", ["id", *features], ([k, *v] for k, v in zip(ids, matrix)))
         groups = [[f"g{j}" for j in values] for values in random]
-        write_table(out/"design.tsv", ["id", *names, *[f"r{i}" for i in range(len(random))]],
+        write_table(out/"design.tsv", ["id", *report["encoding"]],
                     zip(ids, *fixed, *groups))
         cmd = [str(options.rscript), "--vanilla", str(SCRIPT), VERSION,
                options.normalization.upper(), options.transform.upper()]
@@ -156,6 +246,8 @@ def execute(options: AbundanceOptions) -> dict:
             proc = subprocess.run(cmd, cwd=out, stdout=stream, stderr=subprocess.STDOUT)
         if proc.returncode:
             raise RuntimeError("MaAsLin 2 failed; see backend.log")
+        if random:
+            _check_random_fits(out, report, features)
         valid = {}
         seen = set()
         for row in results(out/"maaslin"/"all_results.tsv", ["feature", "metadata", "coef", "pval", "qval", "N"]):
@@ -167,13 +259,21 @@ def execute(options: AbundanceOptions) -> dict:
                 valid[f, x] = (number(row["coef"]), probability(row["pval"]), probability(row["qval"]))
         if not seen:
             raise ValueError("Empty MaAsLin 2 output")
+        report["fit_diagnostics_version"] = 3
+        estimated = {f for f, _ in valid}
         rows = []
         for f, feature in features.items():
+            diagnostics = report["fit_diagnostics"]
+            model = model_columns(diagnostics.get(feature), f in estimated)
+            item = diagnostics.setdefault(feature, {"convergence": "not_applicable", "singular": None})
+            item["fit_status"] = model[0]
             for x, contrast in contrasts.items():
                 effect = valid.get((f, x), ("NA", "NA", "NA"))
-                rows.append([feature, options.exposure, contrast, *effect, n, "ok" if (f, x) in valid else "failed"])
+                rows.append([feature, options.exposure, contrast, *effect, n,
+                             "ok" if (f, x) in valid else "failed", *model])
         report.update(valid_tests=len(valid), failed_tests=len(rows)-len(valid))
-        return "abundance.tsv", "FEATURE EXPOSURE CONTRAST BETA P Q N STATUS".split(), rows
+        header = "FEATURE EXPOSURE CONTRAST BETA P Q N STATUS FIT_STATUS CONVERGENCE_STATUS SINGULAR"
+        return "abundance.tsv", header.split(), rows
 
     return publish(options, report, backend)
 
@@ -194,7 +294,7 @@ if __name__ == "__main__":
     parser.add_argument("--transform", choices=["log", "none"], default="log")
     parser.add_argument("--covariates", nargs="+", default=[])
     parser.add_argument("--random-effects", nargs="+", default=[])
-    parser.add_argument("--batch")
+    parser.add_argument("--batch", help="Check confounding only. Specify adjustment separately with --covariates or --random-effects.")
     parser.add_argument("--reference")
     parser.add_argument("--min-prevalence", type=float, default=.1)
     parser.add_argument("--rscript", default="Rscript")

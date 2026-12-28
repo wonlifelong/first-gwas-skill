@@ -91,6 +91,36 @@ python3 microbe_abundance.py preflight --abundance "$m/asv.tsv" --input-type cou
 
 Both preflights run offline. After reviewing sample sets, exposure, reference levels and batch, replace `preflight` with `run` in the appropriate environment and choose a new output directory. Interpret `isolate.tsv` in light of clonality and long-range LD. Preserve the Q values in `abundance.tsv` without a second BH correction. Relative associations cannot establish changes in absolute microbial load.
 
+Community analysis detects `batch` or `sequencing_batch` by default. `--batch batch` only selects the column to check for confounding. Use `--covariates batch` for fixed adjustment or `--random-effects batch` for suitable repeated groups. Multiple unadjusted batches among retained samples trigger a warning on stderr and in the report. See `batch_checked` (column), `batch_adjusted` (model inclusion) and `encoding` (design column map).
+
+With one retained batch there is no between-batch difference to estimate. The report sets `batch_status` to `single_level_no_adjustment_needed`. Other states are `not_checked`, `unadjusted`, `fixed` and `random`. Check `batch_level_count` and compare `fixed_effects`, `random_effects` and `encoding` against `design.tsv`. Numeric batch IDs remain continuous when used as fixed effects.
+
+Random-effect runs retain `maaslin/fits/models.rds`, increasing memory and disk use. The adapter records per-feature `lme4::isSingular(tol=1e-4)` checks in `singularity.tsv`. Each affected feature gets a warning on stderr and in JSON. See `singular_features` for all singular fits and `singular_unassessed` for all inconclusive checks. A `singular_fit_status` of `complete` means every fit was assessed. Review variance estimates and grouping for singular fits. The original results are retained without dropping features or switching models.
+
+Check `convergence.tsv` and JSON `fit_diagnostics` for optimizer codes, lme4 diagnostics and singularity by feature. A boundary singularity alone does not indicate nonconvergence. Nonzero codes or other lme4 convergence messages populate `nonconverged_features`. Explicit failures populate `failed_fit_features`. Missing evidence goes to `convergence_unassessed`. Estimates from nonconverged fits are retained. In `abundance.tsv`, `ok` indicates numerical results are available.
+
+In `abundance.tsv`, the original `STATUS` describes numerical availability for one contrast. The first eight columns retain their order. Three appended columns describe the feature model across all its contrasts.
+
+| New column | Interpretation |
+|---|---|
+| `FIT_STATUS` | `fitted` when estimates or diagnostics establish a fit, `fit_failed` for explicit backend failure, `unassessed` for insufficient evidence. |
+| `CONVERGENCE_STATUS` | `converged`, `nonconverged` or `unassessed` for mixed models. Fixed-only runs and failed fits use `not_applicable`. |
+| `SINGULAR` | `TRUE` for a singular fit, `FALSE` for a negative check, `NA` for unavailable or inapplicable checks. |
+
+For example, `ok / fitted / converged / TRUE` indicates a numerical estimate from a converged but singular fit. Read columns by name to accommodate the wider table.
+
+Use `heatmap --input-format effects` or `qq --input-format microbe` for abundance results. QQ plots still require the matching `report.json` beside the input. Heatmap row codes S, N, F and U indicate singularity, nonconvergence, fit failure and incomplete assessment. Codes may overlap. Red rings mark valid QQ points with model warnings. Captions count distinct features per category across contrasts. stderr and the plot's JSON sidecar list affected features.
+
+Flagged numerical estimates remain in the plot. Missing effects appear in gray. Tests without a valid P value have no QQ point, but their diagnostics still count. Legacy eight-column tables are labeled as lacking diagnostics. Partial diagnostic columns, invalid values and inconsistent diagnoses across contrasts stop plotting.
+
+Plots check the adjacent `report.json`. New reports (`fit_diagnostics_version=3`) store `fit_status`, `convergence` and `singular` per feature. Conflicts in the table hash, feature set, diagnostics or available summary lists stop rendering. Report `convergence=fit_failed` maps to table `FIT_STATUS=fit_failed` and `CONVERGENCE_STATUS=not_applicable`. Fixed-only fits use `singular=null` and table `NA`.
+
+The plot sidecar records `model_diagnostics.report_check`. Direct comparisons use `matched`. Older reports without explicit fit status use `derived` based on available estimates and model information. Eight-column tables use `legacy_table` because their diagnostic fields cannot be compared. A standalone heatmap with diagnostic columns but no report emits a warning and records `no_report`. QQ plots always require the matching publication report.
+
+For version 3 random-effect runs, keep `abundance.tsv`, `report.json`, `singularity.tsv` and `convergence.tsv` together. The order of `retained` maps backend IDs such as `f0` and `f1` to feature names. Heatmaps and QQ plots check backend SHA-256 digests, feature coverage, singularity, convergence, optimizer codes and diagnostic messages. Missing files, duplicate IDs or conflicts stop rendering. These checks do not refit models or authenticate all four files against coordinated changes.
+
+The plot JSON records `model_diagnostics.backend_check` as `matched` for full comparisons, `partial` for limited comparisons, `unavailable` for insufficient evidence or `not_applicable` for fixed-only runs. Missing backend files in older random-effect runs trigger warnings.
+
 <a id="plots"></a>
 ### 5. Export PNG, PDF or SVG
 
