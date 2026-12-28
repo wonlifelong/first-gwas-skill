@@ -146,6 +146,7 @@ def check_plot_report(rows, models, report):
     if report is None:
         return "no_report"
     if "retained" in report and (not isinstance(report["retained"], list) or
+                                 not all(isinstance(x, str) for x in report["retained"]) or
                                  sorted(report["retained"]) != sorted(models)):
         raise ValueError("Feature set mismatch between abundance.tsv and report.json")
     estimates = {row["FEATURE"] for row in rows if row["STATUS"] == "ok"}
@@ -190,12 +191,15 @@ def check_plot_report(rows, models, report):
     ]:
         if field in report:
             names = {name for name, values in models.items() if values[index] == value}
-            if not isinstance(report[field], list) or sorted(report[field]) != sorted(names):
+            if (not isinstance(report[field], list) or
+                    not all(isinstance(x, str) for x in report[field]) or sorted(report[field]) != sorted(names)):
                 raise ValueError(f"Diagnostic mismatch in report.json {field}")
     if "singular_unassessed" in report:
         unknown = [name for name, values in models.items() if values[2] == "NA" and
                    (values[1] != "not_applicable" or values[0] == "fit_failed")]
-        if sorted(report["singular_unassessed"]) != sorted(unknown):
+        unassessed = report["singular_unassessed"]
+        if (not isinstance(unassessed, list) or not all(isinstance(x, str) for x in unassessed)
+                or sorted(unassessed) != sorted(unknown)):
             raise ValueError("Diagnostic mismatch in report.json singular_unassessed")
     return "derived" if derived else "matched"
 
@@ -228,6 +232,8 @@ def check_backend_diagnostics(directory, report, names, models, metadata):
         raise ValueError("Backend feature mapping mismatch: report.json retained order vs abundance.tsv")
     mapping = {f"f{i}": name for i, name in enumerate(names)}
     details = report.get("fit_diagnostics", {})
+    if not isinstance(details, dict) or not all(isinstance(v, dict) for v in details.values()):
+        raise ValueError("Invalid report.json fit_diagnostics")
     flags = {}
     compared = False
     for filename, path in present.items():
@@ -261,6 +267,8 @@ def check_backend_diagnostics(directory, report, names, models, metadata):
                               (state != "fit_failed" and model[1] != state)):
                     raise ValueError(f"{filename}: {name} FIT_STATUS or CONVERGENCE_STATUS mismatch")
                 for field in ("convergence", "optimizer_code", "lme4_code", "detail"):
+                    if strict and field not in item:
+                        raise ValueError(f"Missing {field} for {name} in report.json")
                     if field in row and field in item and (row[field] or None) != item[field]:
                         raise ValueError(f"{filename}: {name} {field} mismatch with report.json")
                 compared |= bool(model or "convergence" in item)
@@ -276,6 +284,18 @@ def check_backend_diagnostics(directory, report, names, models, metadata):
 
 def plot_diagnostics(rows, metadata, report=None, directory=None):
     """Summarize once per feature before filtering missing effects or P values."""
+    if report is not None:
+        version = report.get("fit_diagnostics_version")
+        if "fit_diagnostics_version" in report and (type(version) is not int or version not in (1, 2, 3)):
+            raise ValueError("Invalid or unsupported report.json fit_diagnostics_version")
+        if "backend_diagnostic_sha256" in report and version != 3:
+            raise ValueError("Backend hashes require fit_diagnostics_version 3")
+        if version == 3:
+            for field in ("retained", "random_effects"):
+                if not isinstance(report.get(field), list):
+                    raise ValueError(f"Missing or invalid {field} in report.json")
+            if report["random_effects"] and not isinstance(report.get("backend_diagnostic_sha256"), dict):
+                raise ValueError("Missing backend diagnostic SHA-256 hashes in report.json")
     fields = ("FIT_STATUS", "CONVERGENCE_STATUS", "SINGULAR")
     present = set(fields).intersection(rows[0]) if rows else set()
     names = list(dict.fromkeys(row["FEATURE"] for row in rows if "FEATURE" in row))

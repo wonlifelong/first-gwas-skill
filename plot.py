@@ -60,7 +60,8 @@ def association_plot(args, metadata=None):
         if not isinstance(report, dict) or report.get("published") is not True or report.get("result_sha256") != file_digest(args.input):
             raise ValueError("QQ requires the complete published microbial table and its report")
         rows = list(results(args.input, ["P", "STATUS"]))
-        if rows and {"FEATURE", "FIT_STATUS", "CONVERGENCE_STATUS", "SINGULAR"}.intersection(rows[0]):
+        if rows and ("fit_diagnostics_version" in report or
+                     {"FEATURE", "FIT_STATUS", "CONVERGENCE_STATUS", "SINGULAR"}.intersection(rows[0])):
             flags, diagnostic_caption = plot_diagnostics(rows, metadata, report, args.input.parent)
         valid_rows = [row for row in rows if row["STATUS"] == "ok"]
         p = np.array([Decimal(probability(row["P"])) for row in valid_rows])

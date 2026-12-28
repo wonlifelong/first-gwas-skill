@@ -415,8 +415,9 @@ stopifnot(check(0, msg="boundary (singular) fit: see help('isSingular')") == "co
                       fit_diagnostics={"ASV": item})
         columns = "feature\tsingular\tconvergence\toptimizer_code\tlme4_code\tdetail\n"
         singular.write_text("feature\tsingular\nf0\tFALSE\n")
+        report["backend_diagnostic_sha256"] = hashes({singular.name: singular})
         side.write_text(json.dumps(report))
-        with self.assertRaisesRegex(ValueError, "Missing backend"):
+        with self.assertRaisesRegex(ValueError, "Missing backend diagnostics"):
             association_plot(args, {})
         for flag, data, error in [
             ("TRUE", "f0\tTRUE\tconverged\t0\t\t\n", "SINGULAR"),
@@ -443,6 +444,22 @@ stopifnot(check(0, msg="boundary (singular) fit: see help('isSingular')") == "co
                         meta = {}
                         self.addCleanup(plt.close, draw(args, meta))
                         self.assertEqual(meta["model_diagnostics"]["backend_check"], "matched")
+        for omitted in ("optimizer_code", "lme4_code", "detail", "retained",
+                        "random_effects", "backend_diagnostic_sha256", "fit_diagnostics_version"):
+            changed = json.loads(json.dumps(report))
+            if omitted in item:
+                del changed["fit_diagnostics"]["ASV"][omitted]
+            elif omitted == "fit_diagnostics_version":
+                changed[omitted] = "3"
+                del changed["backend_diagnostic_sha256"]
+            else:
+                del changed[omitted]
+            side.write_text(json.dumps(changed))
+            for args.input_format, draw in [("effects", heatmap_plot), ("microbe", association_plot)]:
+                with self.subTest(omitted=omitted, kind=args.input_format), self.assertRaisesRegex(
+                        ValueError, "SHA-256" if omitted == "backend_diagnostic_sha256" else omitted):
+                    draw(args, {})
+        side.write_text(json.dumps(report))
         convergence.write_text(columns+data+"\n")
         with self.assertRaisesRegex(ValueError, "SHA-256"):
             association_plot(args, {})
