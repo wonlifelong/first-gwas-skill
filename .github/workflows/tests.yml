@@ -150,27 +150,24 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
-        id: driver
         with:
-          python-version: "3.12"
-      - name: Install test driver dependencies
-        run: python -m pip install numpy
-      # pyseer 1.4.2 requires SciPy 1.7.0. Keep its interpreter separate.
-      - uses: mamba-org/setup-micromamba@v2
-        with:
-          environment-name: pyseer-ci
-          create-args: >-
-            --override-channels -c conda-forge -c bioconda
-            python=3.9 pyseer=1.4.2 numpy=1.21 pandas=1.5 statsmodels=0.13
-      - name: Verify pyseer and run real isolate association tests
-        shell: bash -el {0}
-        env:
-          TEST_PYTHON: ${{ steps.driver.outputs.python-path }}
-          PYTHONPATH: tests
+          python-version: "3.10"
+      - name: Install pinned upstream pyseer and its dependencies
         run: |
-          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends gfortran bedtools
+          python -m pip install numpy==1.23.5 scipy==1.9.3 pandas==1.5.3 \
+            statsmodels==0.13.5 scikit-learn==1.2.2 matplotlib==3.7.5 \
+            pysam==0.23.3 pybedtools==0.12.0 dendropy==4.6.1 tqdm joblib
+          # Build the glmnet_python v1.0.2 fork specified by pyseer's setup.py.
+          python -m pip install --no-deps \
+            https://github.com/johnlees/glmnet_python/archive/94101a0d88cc8a5505e61d97df552b6e5defab7a.zip \
+            https://github.com/mgalardini/pyseer/archive/227c0b4247a80156075328b292cf5baea9d1b2f1.zip
+          python -m pip check
           pyseer --version
-          "$TEST_PYTHON" - <<'PY'
+      - name: Run real isolate association tests
+        run: |
+          PYTHONPATH=tests python - <<'PY'
           import unittest
           from test_microbe_isolate import IsolateTests
           test = IsolateTests("test_real_pyseer")

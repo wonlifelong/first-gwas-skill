@@ -123,7 +123,7 @@ python3 microbe_abundance.py preflight --abundance "$m/asv.tsv" --input-type cou
 
 GitHub Actions 的独立任务 `Real MaAsLin 2 (1.15.1)` 安装固定提交的真实后端，检查三种批次配置、随机效应拟合诊断及两种图的溯源校验。缺少 R、包版本不符或测试跳过都会使该任务失败。在已安装依赖的环境中，设置 `REQUIRE_MAASLIN2=1` 后运行 `python -m unittest discover -s tests -p test_microbe_abundance.py -k test_real_maaslin -v` 可复测。
 
-独立 CI 任务 `Real pyseer (1.4.2)` 使用隔离的 Bioconda 环境运行真实后端，Python 3.12 驱动测试。用打乱样本顺序的合成数据核对表型、特征和亲缘矩阵，比较亲缘矩阵与单位矩阵下的效应和 P 值。缺少后端、版本不符或跳过都会使该任务失败。将 pyseer 1.4.2 加入 PATH，设置 `REQUIRE_PYSEER=1` 后运行 `python -m unittest discover -s tests -p test_microbe_isolate.py -k test_real_pyseer -v` 可复测。
+独立 CI 任务 `Real pyseer (1.4.2)` 在独立的 Python 3.10 环境中从固定的上游提交安装真实后端。用打乱样本顺序的合成数据核对表型、特征和亲缘矩阵，比较亲缘矩阵与单位矩阵下的效应和 P 值。缺少后端、版本不符或跳过都会使该任务失败。将 pyseer 1.4.2 加入 PATH，设置 `REQUIRE_PYSEER=1` 后运行 `python -m unittest discover -s tests -p test_microbe_isolate.py -k test_real_pyseer -v` 可复测。
 
 <a id="plots"></a>
 ### 5. 出图 · PNG、PDF 或 SVG
