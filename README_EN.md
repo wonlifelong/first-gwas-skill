@@ -148,6 +148,8 @@ Use `heatmap --input-format effects` for community coefficients. For microbial Q
 - **GitHub Actions** · Python 3.10 and 3.12 passed regression tests, PLINK demos, plotting, the GEMMA extension workflow and the plant tutorial. The separate public maize benchmark requires network access. [Main branch run](https://github.com/wonlifelong/first-gwas-skill/actions/runs/51335125316)
 - **Validation scope** · CI runs GWASpoly, pyseer and MaAsLin 2 on synthetic fixtures. Assess population structure, model suitability and calibration separately for each study.
 
+Cross-platform CI runs the regression suite on Windows Server 2025 and Intel macOS 15 with Python 3.12, PLINK 1.9 (2024-10-22), base R and plotting dependencies. Real PLINK demos cover paths containing spaces and PNG output. Windows skips two POSIX Bash/symlink runtime tests that run on Linux and macOS; macOS supplies GNU realpath via coreutils. Real GEMMA and the three pinned backend integrations run on Linux. Slurm coverage is limited to script generation and preflight path checks, without scheduler submission. The macOS job currently covers Intel architecture.
+
 ## Research use and attribution
 
 Original contributions are [source-available for non-commercial learning and research](LICENSE.md) by individuals and teams. Commercial services and product integration are prohibited. Respect third-party terms and preserve notices. The software is provided as is. Preserve raw data, document exclusions and verify results independently. Fabrication, falsification, deceptive figure edits and plagiarism are prohibited. Do not train models on unpublished raw research data or upload it to services that may reuse it for training. Check logs, figures and JSON for identifiers and paths before sharing.
