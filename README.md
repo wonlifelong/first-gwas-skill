@@ -91,6 +91,36 @@ python3 microbe_abundance.py preflight --abundance "$m/asv.tsv" --input-type cou
 
 两条预检均可离线执行。确认样本、暴露、参考组及批次后，在对应环境把 `preflight` 改成 `run`，另选新目录。分离株结果为 `isolate.tsv`，需留意克隆结构和长距离 LD。群落结果为 `abundance.tsv`，保留后端 Q 值，禁止再次 BH 校正。相对丰度关联不能推断绝对菌量。
 
+群落分析默认识别 `batch` 或 `sequencing_batch`。`--batch batch` 仅指定要检查混杂的列。用 `--covariates batch` 将批次作为固定效应纳入模型，适合按批次分组的重复观测也可用 `--random-effects batch`。有效样本中有多个批次且未调整时，标准错误和报告均会警告。查看 `batch_checked`（检查列名）、`batch_adjusted`（是否入模）和 `encoding`（设计列映射）。
+
+有效样本仅有一个批次时，批次间差异无需估计，`batch_status` 为 `single_level_no_adjustment_needed`。其余状态为 `not_checked`、`unadjusted`、`fixed` 或 `random`。用 `batch_level_count` 核对水平数，按 `fixed_effects`、`random_effects` 和 `encoding` 对照 `design.tsv`。数值型批次作为固定效应时仍按连续变量编码。
+
+随机效应模型保留原始拟合对象 `maaslin/fits/models.rds`，会增加内存和磁盘用量。逐特征使用 `lme4::isSingular(tol=1e-4)` 检查并写入 `singularity.tsv`。stderr 和 JSON 对每个异常特征分别告警，完整名单见 `singular_features`（奇异拟合）与 `singular_unassessed`（无法判断）。`singular_fit_status` 表示检查进度，`complete` 仅表示全部检查完毕。出现奇异拟合时请复核随机效应方差和分组信息。程序保留原始结果，不剔除特征或切换模型。
+
+查看 `convergence.tsv` 和 JSON 的 `fit_diagnostics`，按特征核对优化器返回码、lme4 检查信息及奇异性。仅有奇异边界提示不会判为未收敛。非零返回码或其他 lme4 收敛提示记入 `nonconverged_features`。后端明确返回失败的特征记入 `failed_fit_features`，证据不足的记入 `convergence_unassessed`。未收敛的估计仍保留，`abundance.tsv` 的 `ok` 仅表示该项有可用数值。
+
+读 `abundance.tsv` 时，先看原有的 `STATUS`。它只描述单个对比是否有数值结果。原八列顺序不变，末尾追加三列，同一特征的各个对比共享模型诊断。
+
+| 新列 | 含义 |
+|---|---|
+| `FIT_STATUS` | `fitted` 表示有估计值或模型诊断证明已拟合，`fit_failed` 表示后端明确报告失败，`unassessed` 表示证据不足。 |
+| `CONVERGENCE_STATUS` | 随机效应模型可为 `converged`、`nonconverged` 或 `unassessed`。仅固定效应或拟合失败时为 `not_applicable`。 |
+| `SINGULAR` | `TRUE` 表示奇异，`FALSE` 表示未检测到奇异，`NA` 表示不适用或无法判断。 |
+
+例如 `ok / fitted / converged / TRUE` 表示有数值结果且已收敛，但拟合奇异。按列名读取，避免依赖固定列数。
+
+绘制丰度热图时使用 `heatmap --input-format effects`，绘制 QQ 图时使用 `qq --input-format microbe`。QQ 图仍需同目录中与结果表匹配的 `report.json`。热图行名中的 S、N、F、U 分别表示奇异拟合、未收敛、拟合失败和诊断不全，多个标记可同时出现。QQ 图用红圈标出带提示的有效检验。图下注明各类涉及的特征数，同一特征的多个对比只计一次。stderr 和图旁的 `.json` 文件列出特征名。
+
+带提示的数值仍按原规则绘制。缺失效应显示为灰色，缺少有效 P 值的检验没有 QQ 点，相关诊断仍纳入汇总。旧版八列表会注明诊断不可用。三列诊断不齐、取值无效或同一特征跨对比的诊断不一致时停止绘图。
+
+绘图前会核对同目录的 `report.json`。新版报告（`fit_diagnostics_version=3`）按特征保存 `fit_status`、`convergence` 和 `singular`。绘图时核对结果表哈希、特征集合、三项诊断和报告中已有的异常名单。报告中的 `convergence=fit_failed` 对应表中的 `FIT_STATUS=fit_failed` 和 `CONVERGENCE_STATUS=not_applicable`。发现冲突会停止出图。固定效应模型的 `singular=null` 对应表中 `NA`。
+
+绘图 JSON 的 `model_diagnostics.report_check` 记录核对方式。直接核对为 `matched`。旧报告缺少独立拟合状态时，按原有模型诊断和有效估计推导，记为 `derived`。旧八列表没有诊断列，记为 `legacy_table`，无法逐项核对。独立的新版热图输入若缺少报告，会发出警告并记为 `no_report`。QQ 图始终要求匹配的发布报告。
+
+版本 3 的随机效应结果需要将 `abundance.tsv`、`report.json`、`singularity.tsv` 和 `convergence.tsv` 保存在同一目录。按 `retained` 的顺序将后端编号 `f0`、`f1` 等映射回特征名。热图和 QQ 图会检查两份后端文件的 SHA-256、特征覆盖、奇异性、收敛状态、优化器返回码及诊断信息。缺失文件、重复编号或诊断冲突会阻止出图。校验不会重新拟合模型，也不能证明四份文件没有被同时改写。
+
+绘图 JSON 的 `model_diagnostics.backend_check` 记录后端核对范围。完整核对为 `matched`，旧格式只能核对部分信息时为 `partial`，缺少可核对证据为 `unavailable`，仅固定效应为 `not_applicable`。旧版随机效应结果缺少后端文件时会警告。
+
 <a id="plots"></a>
 ### 5. 出图 · PNG、PDF 或 SVG
 

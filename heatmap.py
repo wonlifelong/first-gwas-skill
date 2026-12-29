@@ -29,6 +29,8 @@ class HeatmapData:
     rows: list[str]
     columns: list[str]
     input_format: str
+    diagnostic_flags: dict[str, str] | None = None
+    diagnostic_caption: str = ""
 
 
 def _fields(path: Path, delimiter: str | None) -> Iterator[tuple[int, list[str]]]:
@@ -175,10 +177,19 @@ def _ld(path: Path) -> HeatmapData:
     return HeatmapData(grid, np.isnan(grid), labels, labels, "ld")
 
 
-def _effects(path: Path) -> HeatmapData:
-    from microbe_io import number, results
+def _effects(path: Path, metadata=None) -> HeatmapData:
+    from microbe_io import hashes, number, plot_diagnostics, read_plot_report, results
     effects = {}
-    for row in results(path, ["FEATURE", "EXPOSURE", "CONTRAST", "BETA", "STATUS"]):
+    records = list(results(path, ["FEATURE", "EXPOSURE", "CONTRAST", "BETA", "STATUS"]))
+    report_path = path.parent/"report.json"
+    report = None
+    if report_path.exists() and records:
+        report = read_plot_report(report_path)
+        if (not isinstance(report, dict) or report.get("published") is not True or
+                report.get("result_sha256") != hashes({"table": path})["table"]):
+            raise ValueError("Heatmap requires a matching published report.json when present")
+    flags, caption = plot_diagnostics(records, metadata, report, path.parent)
+    for row in records:
         key = row["FEATURE"], f'{row["EXPOSURE"]}: {row["CONTRAST"]}'
         if key in effects or row["STATUS"] not in {"ok", "failed"}:
             raise ValueError("Duplicate or invalid community effect")
@@ -188,10 +199,10 @@ def _effects(path: Path) -> HeatmapData:
     grid = np.array([[effects.get((r, c), np.nan) for c in columns] for r in rows])
     if not np.isfinite(grid).any():
         raise ValueError("No finite microbial effects")
-    return HeatmapData(grid, np.isnan(grid), rows, columns, "effects")
+    return HeatmapData(grid, np.isnan(grid), rows, columns, "effects", flags, caption)
 
 
-def read_heatmap(path: Path, input_format: str = "auto", labels: str = "none") -> HeatmapData:
+def read_heatmap(path: Path, input_format: str = "auto", labels: str = "none", *, metadata=None) -> HeatmapData:
     """Read a matrix or PLINK LD table without coercing missing cells to zero."""
     if input_format == "auto":
         input_format = "ld" if path.suffix.lower() == ".ld" else "matrix"
@@ -202,7 +213,7 @@ def read_heatmap(path: Path, input_format: str = "auto", labels: str = "none") -
             raise ValueError("PLINK LD labels are read directly from SNP_A and SNP_B")
         return _ld(path)
     if input_format == "effects":
-        return _effects(path)
+        return _effects(path, metadata)
     if input_format == "matrix":
         return _matrix(path, labels)
     raise ValueError("Heatmap input format must be auto, matrix, effects or ld")
@@ -251,7 +262,7 @@ def _ticks(size: int, labels: list[str]) -> tuple[NDArray[np.float64], list[str]
 
 def heatmap_plot(args: Namespace, provenance: dict[str, Any]) -> Figure:
     """Render a validated heatmap and record dimensions, missingness and styling."""
-    data = read_heatmap(args.input, args.input_format, args.labels)
+    data = read_heatmap(args.input, args.input_format, args.labels, metadata=provenance)
     cmap, minimum, maximum = _color_range(data, args.scale)
     hidden = _hidden_cells(data, args.triangle)
     rows, columns = data.values.shape
@@ -278,7 +289,11 @@ def heatmap_plot(args: Namespace, provenance: dict[str, Any]) -> Figure:
                                frameon=False, fontsize=8)
         ax.set_xticks(*_ticks(columns, data.columns),
                       rotation=90 if data.columns or columns > 20 else 0)
-        ax.set_yticks(*_ticks(rows, data.rows))
+        flags = data.diagnostic_flags or {}
+        row_labels = [f"{name} [{flags[name]}]" if name in flags else name for name in data.rows]
+        ax.set_yticks(*_ticks(rows, row_labels))
+        if data.diagnostic_caption:
+            fig.supxlabel(data.diagnostic_caption, fontsize=theme.TICK_SIZE)
         theme.apply_publication_style(ax)
         ax.tick_params(axis="both", length=0)
         ax.set_aspect("equal" if rows == columns else "auto")

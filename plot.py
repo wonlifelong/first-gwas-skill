@@ -53,13 +53,18 @@ def qq_messages(count):
 
 def association_plot(args, metadata=None):
     microbial = args.kind == "qq" and getattr(args, "input_format", None) == "microbe"
+    flags, diagnostic_caption = {}, ""
     if microbial:
-        from microbe_io import probability, results
-        report = json.loads((args.input.parent/"report.json").read_text(encoding="utf8"))
-        if not report.get("published") or report.get("result_sha256") != file_digest(args.input):
+        from microbe_io import plot_diagnostics, probability, read_plot_report, results
+        report = read_plot_report(args.input.parent/"report.json")
+        if not isinstance(report, dict) or report.get("published") is not True or report.get("result_sha256") != file_digest(args.input):
             raise ValueError("QQ requires the complete published microbial table and its report")
         rows = list(results(args.input, ["P", "STATUS"]))
-        p = np.array([Decimal(probability(row["P"])) for row in rows if row["STATUS"] == "ok"])
+        if rows and ("fit_diagnostics_version" in report or
+                     {"FEATURE", "FIT_STATUS", "CONVERGENCE_STATUS", "SINGULAR"}.intersection(rows[0])):
+            flags, diagnostic_caption = plot_diagnostics(rows, metadata, report, args.input.parent)
+        valid_rows = [row for row in rows if row["STATUS"] == "ok"]
+        p = np.array([Decimal(probability(row["P"])) for row in valid_rows])
         if not len(p) or len(rows) != report["planned_tests"] or len(p) != report["valid_tests"]:
             raise ValueError("Incomplete or empty microbial test family")
         skipped = len(rows)-len(p)
@@ -72,12 +77,19 @@ def association_plot(args, metadata=None):
         metadata["association_counts"] = {
             ("valid_microbe_tests" if microbial else "valid_additive_tests"): len(p), "missing_p": skipped, "zero_p": zero_count}
         if args.kind == "qq":
-            metadata["warnings"] = qq_messages(len(p))
+            metadata.setdefault("warnings", []).extend(qq_messages(len(p)))
     observed = np.array([-float(value.log10()) if value else -math.log10(np.nextafter(0., 1.)) for value in p])
     fig, ax = plt.subplots(figsize=(10, 5), layout="constrained")
     if args.kind == "qq":
         expected = -np.log10((np.arange(len(p)) + .5) / len(p))
-        ax.scatter(expected, np.sort(observed)[::-1], s=12, color=theme.PRIMARY_TEAL)
+        order = np.argsort(-observed, kind="stable")
+        ax.scatter(expected, observed[order], s=12, color=theme.PRIMARY_TEAL)
+        if flags:
+            marked = np.array([valid_rows[i]["FEATURE"] in flags for i in order])
+            if marked.any():
+                ax.scatter(expected[marked], observed[order][marked], s=48, facecolors="none",
+                           edgecolors=theme.THRESHOLD_RED, linewidths=1.2, zorder=3)
+                diagnostic_caption += "\nRed rings mark tests with model warnings"
         limit = max(expected.max(), observed.max())
         ax.plot([0, limit], [0, limit], color=theme.NEUTRAL_GRAY, linestyle="--")
         ax.set(xlabel="Expected -log10(P)", ylabel="Observed -log10(P)")
@@ -105,6 +117,8 @@ def association_plot(args, metadata=None):
         caption += "\nUse all tested markers from one analysis; input completeness is unverified."
         for message in qq_messages(len(p)):
             print("Warning: " + message, file=sys.stderr)
+    if diagnostic_caption:
+        caption += "\n" + diagnostic_caption
     fig.supxlabel(caption, fontsize=theme.TICK_SIZE)
     theme.apply_publication_style(ax, grid=True)
     return fig
@@ -136,8 +150,12 @@ def provenance(args):
     helpers = ["gwas.py", "audit.py", "stress.py", "regional.py", "annotate.py", "io_utils.py", "plot_theme.py"]
     if getattr(args, "input_format", None) in {"microbe", "effects"}:
         helpers.append("microbe_io.py")
-        if args.input_format == "microbe":
+        if args.input_format == "microbe" or (args.input.parent/"report.json").exists():
             sources["report"] = {"name": "report.json", "sha256": file_digest(args.input.parent/"report.json")}
+        for name in ("singularity.tsv", "convergence.tsv"):
+            path = args.input.parent/name
+            if path.exists():
+                sources[name] = {"name": name, "sha256": file_digest(path)}
     if args.kind in {"chord", "heatmap"}:
         helpers.append(f"{args.kind}.py")
     return {
