@@ -1,6 +1,8 @@
 """Synthetic tetraploid inputs and the R/publication boundary."""
 import csv
 import json
+import math
+import os
 import shutil
 import subprocess
 import tempfile
@@ -158,13 +160,88 @@ class PolyploidTests(unittest.TestCase):
             genotype_plot(args)
 
     def test_real_backend(self):
+        required = os.environ.get("REQUIRE_GWASPOLY") == "1"
         if not shutil.which("Rscript"):
+            if required:
+                self.fail("REQUIRE_GWASPOLY=1 requires Rscript")
             self.skipTest("Rscript unavailable")
-        check = subprocess.run(["Rscript", "--vanilla", "-e",
-                                'cat(as.character(packageVersion("GWASpoly")))'], capture_output=True, text=True)
-        if check.stdout.strip() != VERSION:
+        check = subprocess.run(
+            ["Rscript", "--vanilla", "-e", 'library(GWASpoly); cat(as.character(packageVersion("GWASpoly")))'],
+            capture_output=True, text=True)
+        if check.returncode or check.stdout.strip() != VERSION:
+            if required:
+                self.fail(f"Expected GWASpoly {VERSION}, got {check.stdout!r}: {check.stderr}")
             self.skipTest(f"GWASpoly {VERSION} unavailable")
-        report = execute(self.opt)
-        self.assertGreater(report["valid_tests"], 0)
-        with (self.opt.out/"association.tsv").open() as stream:
-            self.assertGreater(float(next(csv.DictReader(stream, delimiter="\t"))["BETA"]), 0)
+
+        # Phenotypes already arrive in reverse order. Permute covariates independently.
+        header, *lines = self.opt.covar.read_text().splitlines()
+        covar = self.root/"shuffled.tsv"
+        covar.write_text("\n".join([header, *lines[3:], *lines[:3]])+"\n")
+        for kind in ("hard", "expected"):
+            with self.subTest(dosage_kind=kind):
+                opt = replace(self.opt, genotypes=FIX/f"{kind}.tsv", dosage_kind=kind,
+                              covar=covar, out=self.root/kind)
+                try:
+                    execute(opt)
+                except RuntimeError:
+                    log = opt.out/"backend.log"
+                    if log.exists():
+                        print(log.read_text(errors="replace"))
+                    raise
+                self._verify_real_fit(opt)
+
+    def _verify_real_fit(self, opt):
+        def read(path):
+            with path.open() as stream:
+                return list(csv.reader(stream, delimiter="\t"))
+
+        out = opt.out
+        report = json.loads((out/"report.json").read_text())
+        self.assertEqual(report["GWASpoly"], VERSION)
+        self.assertTrue(report["published"])
+        self.assertEqual(report["ploidy"], 4)
+        self.assertEqual(report["dosage_kind"], opt.dosage_kind)
+        self.assertEqual(report["covariates"], ["x"])
+        self.assertEqual(report["loco_background"], {"1": 2, "2": 2})
+        self.assertEqual((report["n_before_kinship"], report["n_after_kinship"]), (8, 8))
+        self.assertEqual((report["valid_tests"], report["failed_tests"]), (4, 0))
+        self.assertEqual(report["filter_counts"], dict(retained=4, missing_dosage=1, monomorphic=1))
+
+        header, *markers = read(opt.genotypes)
+        samples = header[5:]
+        self.assertEqual(report["samples"], samples)
+        phenotypes = dict(read(opt.pheno)[1:])
+        covars = dict(read(opt.covar)[1:])
+        ids = [f"s{i}" for i in range(1, 9)]
+        self.assertEqual(read(out/"traits.tsv"), [["id", "trait", "x0"]] + [
+            [sid, str(float(phenotypes[name])), str(float(covars[name]))]
+            for sid, name in zip(ids, samples)])
+        columns, *encoded = read(out/"markers.tsv")
+        self.assertEqual(columns, ["Marker", "Chrom", "Position", "REF", "ALT", *ids])
+        self.assertEqual(len(encoded), 4)
+        for i, (row, source) in enumerate(zip(encoded, markers[:4]), 1):
+            self.assertEqual(row[:5], [f"m{i}", *source[:2], *source[3:5]])
+            self.assertEqual(list(map(float, row[5:])), list(map(float, source[5:])))
+        self.assertEqual(float(encoded[0][6]), 1.25 if opt.dosage_kind == "expected" else 1.0)
+
+        script = Path(__file__).resolve().with_name("check_gwaspoly.R")
+        subprocess.run(["Rscript", "--vanilla", str(script)], cwd=out, check=True)
+        reference = {key: tuple(map(float, values)) for key, *values in read(out/"reference.tsv")[1:]}
+        # The control must distinguish this LOCO fit from a covariate-only OLS scan.
+        self.assertGreater(max(abs(beta-ols) for beta, _, ols in reference.values()), 0.1)
+        scores = {key: (float(score), float(beta)) for key, score, beta, _ in read(out/"scores.tsv")[1:]}
+        columns, *rows = read(out/"association.tsv")
+        self.assertEqual(columns, "CHR BP SNP P TEST REF ALT BETA N".split())
+        self.assertEqual(len(rows), 4)
+        for i, (row, marker) in enumerate(zip(rows, markers[:4]), 1):
+            self.assertEqual(row[:3], marker[:3])
+            self.assertEqual(row[4:7], ["ADD", *marker[3:5]])
+            self.assertEqual(row[8], "8")
+            p, beta = float(row[3]), float(row[7])
+            score, raw_beta = scores[f"m{i}"]
+            ref_beta, ref_p, _ = reference[f"m{i}"]
+            self.assertEqual(beta, raw_beta)
+            self.assertTrue(0 < p <= 1 and math.isclose(p, 10**(-score), rel_tol=1e-12))
+            self.assertTrue(math.isclose(beta, ref_beta, rel_tol=1e-5, abs_tol=1e-7), (row, ref_beta))
+            self.assertTrue(math.isclose(p, ref_p, rel_tol=1e-5, abs_tol=1e-10), (row, ref_p))
+        self.assertGreater(float(rows[0][7]), 0)
