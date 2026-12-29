@@ -538,6 +538,17 @@ stopifnot(check(0, msg="boundary (singular) fit: see help('isSingular')") == "co
                     header, *design = csv.reader(stream, delimiter="\t")
                 self.assertEqual(header, ["id", "x0"] + (["x1"] if cov else ["r0"] if ran else []))
                 self.assertEqual(len(design), 12)
+                with self.opt.metadata.open() as stream:
+                    samples = {r["sample_id"]: r for r in csv.DictReader(stream, delimiter="\t")}
+                self.assertEqual(report["sample_ids"], [f"s{i}" for i in range(12)])
+                for i, row in enumerate(design):
+                    sample = samples[report["sample_ids"][i]]
+                    self.assertEqual(row[0], f"s{i}")
+                    self.assertEqual(float(row[1]), float(sample["temp"]))
+                    if cov:
+                        self.assertEqual(float(row[2]), float(sample["batch"]))
+                    if ran:
+                        self.assertEqual(report["encoding"]["r0"]["levels"][row[2]], sample["batch"])
                 with (opt.out/"abundance.tsv").open() as stream:
                     rows = list(csv.DictReader(stream, delimiter="\t"))
                 self.assertEqual(len(rows), 3)
@@ -582,31 +593,42 @@ stopifnot(check(0, msg="boundary (singular) fit: see help('isSingular')") == "co
                 self.assertEqual("Formula for random effects: expr ~ (1 | r0)" in log, bool(ran))
 
                 if ran:
-                    self._reject_conflicting_plots(opt.out)
+                    for field in ("SINGULAR", "CONVERGENCE_STATUS"):
+                        with self.subTest(field=field):
+                            self._reject_conflicting_plots(opt.out, field)
 
-    def _reject_conflicting_plots(self, out):
+    def _reject_conflicting_plots(self, out, field):
         # Copy the real outputs and change both summaries, leaving R diagnostics intact.
-        folder = self.root/"conflict"
+        folder = self.root/("conflict-" + field)
         folder.mkdir()
         for name in ("singularity.tsv", "convergence.tsv"):
             shutil.copyfile(out/name, folder/name)
         table = folder/"abundance.tsv"
         with (out/table.name).open() as stream:
             header, *rows = csv.reader(stream, delimiter="\t")
+        report = json.loads((out/"report.json").read_text())
+        item = report["fit_diagnostics"]["ASV1"]
+        if field == "SINGULAR":
+            value = "FALSE"
+            item["singular"] = False
+            report["singular_features"].remove("ASV1")
+            expected = "singularity.tsv: ASV1 SINGULAR mismatch"
+        else:
+            value = "nonconverged"
+            item["convergence"] = value
+            report["nonconverged_features"].append("ASV1")
+            expected = "convergence.tsv: ASV1 FIT_STATUS or CONVERGENCE_STATUS mismatch"
         for row in rows:
             if row[0] == "ASV1":
-                row[header.index("SINGULAR")] = "FALSE"
+                row[header.index(field)] = value
         with table.open("w", newline="") as stream:
             csv.writer(stream, delimiter="\t").writerows([header, *rows])
-        report = json.loads((out/"report.json").read_text())
-        report["fit_diagnostics"]["ASV1"]["singular"] = False
-        report["singular_features"].remove("ASV1")
         report["result_sha256"] = hashlib.sha256(table.read_bytes()).hexdigest()
         (folder/"report.json").write_text(json.dumps(report))
         for kind, fmt in [("qq", "microbe"), ("heatmap", "effects")]:
             image = folder/f"{kind}.svg"
             proc = cli("plot.py", kind, "--input", table, "--input-format", fmt, "--out", image)
             self.assertNotEqual(proc.returncode, 0)
-            self.assertIn("singularity.tsv: ASV1 SINGULAR mismatch", proc.stderr)
+            self.assertIn(expected, proc.stderr)
             self.assertFalse(image.exists())
             self.assertFalse(Path(str(image)+".json").exists())
