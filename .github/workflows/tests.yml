@@ -81,3 +81,59 @@ jobs:
           for name in ("pca.png", "manhattan.png", "qq.png"):
               assert (root / name).stat().st_size > 0
           PY
+
+  maaslin2:
+    name: Real MaAsLin 2 (1.15.1)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      REQUIRE_MAASLIN2: "1"
+      MAASLIN2_COMMIT: 39eda3be7d801f0eb594eb7b09b26fad7d5c5875
+      OPENBLAS_NUM_THREADS: "1"
+      OMP_NUM_THREADS: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install R, Bioconductor and compiled R dependencies
+        run: |
+          python -m pip install numpy matplotlib
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            r-base-dev r-bioc-edger r-bioc-metagenomeseq \
+            r-cran-robustbase r-cran-pcapp r-cran-pbapply r-cran-car \
+            r-cran-dplyr r-cran-vegan r-cran-ggplot2 r-cran-pheatmap \
+            r-cran-data.table r-cran-lmertest r-cran-optparse r-cran-glmmtmb \
+            r-cran-mass r-cran-pscl r-cran-lme4 r-cran-tibble r-cran-e1071 \
+            r-cran-pls r-cran-mclust r-cran-coda r-cran-reshape2 r-cran-statmod
+          mkdir -p "$RUNNER_TEMP/rlib"
+          echo "R_LIBS_USER=$RUNNER_TEMP/rlib" >> "$GITHUB_ENV"
+      - name: Install pinned MaAsLin 2 and verify the loaded version
+        run: |
+          curl -fsSL --retry 4 "https://codeload.github.com/biobakery/Maaslin2/tar.gz/$MAASLIN2_COMMIT" -o "$RUNNER_TEMP/maaslin.tar.gz"
+          mkdir "$RUNNER_TEMP/maaslin"
+          tar -xzf "$RUNNER_TEMP/maaslin.tar.gz" -C "$RUNNER_TEMP/maaslin" --strip-components=1
+          cd "$RUNNER_TEMP/maaslin"
+          Rscript --vanilla - <<'RS'
+          desc <- read.dcf("DESCRIPTION")
+          stopifnot(desc[1, "Package"] == "Maaslin2", desc[1, "Version"] == "1.15.1")
+          imports <- trimws(strsplit(desc[1, "Imports"], ",", fixed=TRUE)[[1]])
+          missing <- setdiff(imports, rownames(installed.packages()))
+          if (length(missing)) {
+              install.packages(missing, repos="https://cloud.r-project.org", Ncpus=2L)
+          }
+          stopifnot(all(vapply(imports, requireNamespace, logical(1), quietly=TRUE)))
+          RS
+          R CMD INSTALL --no-multiarch .
+          Rscript --vanilla -e 'library(Maaslin2); stopifnot(as.character(packageVersion("Maaslin2")) == "1.15.1"); sessionInfo()'
+      - name: Run required real fits, batch checks and plot provenance tests
+        run: |
+          PYTHONPATH=tests python - <<'PY'
+          import unittest
+          from test_microbe_abundance import AbundanceTests
+          test = AbundanceTests("test_real_maaslin")
+          result = unittest.TextTestRunner(verbosity=2).run(test)
+          if result.testsRun != 1 or result.skipped or not result.wasSuccessful():
+              raise SystemExit("Real MaAsLin 2 integration must run and pass")
+          PY
