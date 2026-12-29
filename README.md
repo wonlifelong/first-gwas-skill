@@ -75,6 +75,8 @@ python3 polyploid.py run --genotypes "$p/hard.tsv" --input-format dosage-tsv --d
 
 当前支持连续性状、加性模型、固定协变量与按染色体留一法（LOCO）亲缘矩阵。默认排除含缺失剂量的位点。先核对 `report.json` 的过滤数，再看 `association.tsv` 中的效应方向和失败检验。异源多倍体使用二倍体入口时，需提供亚基因组特异调用依据，见[设计契约](docs/EXTENSION_DESIGN.md)。
 
+独立 CI 任务 `Real GWASpoly (2.14)` 使用固定的上游提交，在四倍体样例中核对样本、协变量、整数和期望剂量。测试按染色体重建 LOCO 亲缘矩阵，共用 rrBLUP 方差估计，用白化回归复核效应和 P 值。缺少 R、版本错误或跳过均使该任务失败。安装依赖后，设置 `REQUIRE_GWASPOLY=1` 并运行 `python -m unittest discover -s tests -p test_polyploid.py -k test_real_backend -v` 可复测。
+
 <a id="microbe"></a>
 ### 4. 微生物 · 先看一行代表什么
 
@@ -144,7 +146,7 @@ python3 plot.py qq --input crop/height.assoc.linear --dpi 300 --out height-qq.pn
 
 - **精简 Linux 环境** · Python 3.12，无 R、PLINK、pyseer 和 pyCirclize。unittest 运行 149 项，144 项通过、5 项跳过，另有 1 个 PLINK 测试类在初始化时跳过。因此汇总为 6 次跳过、0 失败。
 - **GitHub Actions** · Python 3.10、3.12 均通过回归、PLINK 示例、出图、GEMMA 扩展流程和植物教学流程。公开玉米数据校验另需联网。[主分支运行记录](https://github.com/wonlifelong/first-gwas-skill/actions/runs/51335125316)
-- **仍需目标环境验证** · GWASpoly、pyseer、Maaslin2 已覆盖输入预检和模拟后端结果解析。真实效应估计、P 值及校准仍需在指定版本下独立核对。
+- **验证范围** · CI 使用合成样例运行 GWASpoly、pyseer 和 MaAsLin 2 真实后端。实际研究仍需检查群体结构、模型适用性和统计校准。
 
 ## 研究使用与致谢
 

@@ -75,6 +75,8 @@ python3 polyploid.py run --genotypes "$p/hard.tsv" --input-format dosage-tsv --d
 
 The adapter fits one quantitative trait with additive dosage, optional fixed covariates and leave-one-chromosome-out (LOCO) kinship. Markers with missing dosage are excluded by default. Inspect filtering in `report.json` and failed tests in `association.tsv`. Diploid analysis of subgenome-specific calls requires documented evidence. [Design contract](docs/EXTENSION_DESIGN.md)
 
+The separate `Real GWASpoly (2.14)` CI job installs a pinned upstream commit and checks sample alignment, covariates, hard calls and expected tetraploid dosages. It rebuilds LOCO kinship matrices and verifies effects and P values with whitened regression using the same rrBLUP variance estimator. Missing R, a version mismatch or a skip fails this job. With dependencies installed, set `REQUIRE_GWASPOLY=1` and run `python -m unittest discover -s tests -p test_polyploid.py -k test_real_backend -v`.
+
 <a id="microbe"></a>
 ### 4. Microbes · choose by observational unit
 
@@ -144,7 +146,7 @@ Use `heatmap --input-format effects` for community coefficients. For microbial Q
 
 - **Minimal Linux environment** · Python 3.12 without R, PLINK, pyseer or pyCirclize. Of 149 tests run, 144 passed and five skipped. One additional PLINK class skipped during setup, giving six skip events and zero failures.
 - **GitHub Actions** · Python 3.10 and 3.12 passed regression tests, PLINK demos, plotting, the GEMMA extension workflow and the plant tutorial. The separate public maize benchmark requires network access. [Main branch run](https://github.com/wonlifelong/first-gwas-skill/actions/runs/51335125316)
-- **Target environments** · GWASpoly, pyseer and Maaslin2 have preflight and mocked output tests. Real effect estimates, P values and calibration still require independent checks with the pinned backends.
+- **Validation scope** · CI runs GWASpoly, pyseer and MaAsLin 2 on synthetic fixtures. Assess population structure, model suitability and calibration separately for each study.
 
 ## Research use and attribution
 

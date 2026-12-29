@@ -175,3 +175,51 @@ jobs:
           if result.testsRun != 1 or result.skipped or not result.wasSuccessful():
               raise SystemExit("Real pyseer integration must run and pass")
           PY
+
+  gwaspoly:
+    name: Real GWASpoly (2.14)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      REQUIRE_GWASPOLY: "1"
+      GWASPOLY_COMMIT: a23cab630c8462fc7f46abd6330a8b33eb8bd635
+      OPENBLAS_NUM_THREADS: "1"
+      OMP_NUM_THREADS: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install R and test dependencies
+        run: |
+          python -m pip install numpy matplotlib
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            r-base-dev r-cran-ggplot2 r-cran-tidyr r-cran-rlang r-cran-matrix r-cran-mgcv
+          mkdir -p "$RUNNER_TEMP/rlib"
+          echo "R_LIBS_USER=$RUNNER_TEMP/rlib" >> "$GITHUB_ENV"
+      - name: Install pinned GWASpoly and verify the loaded version
+        run: |
+          curl -fsSL --retry 4 "https://codeload.github.com/jendelman/GWASpoly/tar.gz/$GWASPOLY_COMMIT" -o "$RUNNER_TEMP/gwaspoly.tar.gz"
+          mkdir "$RUNNER_TEMP/gwaspoly"
+          tar -xzf "$RUNNER_TEMP/gwaspoly.tar.gz" -C "$RUNNER_TEMP/gwaspoly" --strip-components=1
+          cd "$RUNNER_TEMP/gwaspoly"
+          Rscript --vanilla - <<'RS'
+          desc <- read.dcf("DESCRIPTION")
+          stopifnot(desc[1, "Package"] == "GWASpoly", desc[1, "Version"] == "2.14")
+          install.packages(c("rrBLUP", "scam"), repos="https://cloud.r-project.org", Ncpus=2L)
+          imports <- trimws(strsplit(desc[1, "Imports"], ",", fixed=TRUE)[[1]])
+          stopifnot(all(vapply(imports, requireNamespace, logical(1), quietly=TRUE)))
+          RS
+          R CMD INSTALL --no-multiarch .
+          Rscript --vanilla -e 'library(GWASpoly); stopifnot(as.character(packageVersion("GWASpoly")) == "2.14"); sessionInfo()'
+      - name: Verify sample alignment, tetraploid dosage, LOCO and marker statistics
+        run: |
+          PYTHONPATH=tests python - <<'PY'
+          import unittest
+          from test_polyploid import PolyploidTests
+          test = PolyploidTests("test_real_backend")
+          result = unittest.TextTestRunner(verbosity=2).run(test)
+          if result.testsRun != 1 or result.skipped or not result.wasSuccessful():
+              raise SystemExit("Real GWASpoly integration must run and pass")
+          PY
