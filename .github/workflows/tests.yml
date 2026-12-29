@@ -259,7 +259,7 @@ jobs:
       - name: Install native Intel macOS PLINK 1.9 and GNU realpath
         if: runner.os == 'macOS'
         run: |
-          brew install coreutils
+          brew list --versions coreutils || HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_UPGRADE=1 brew install coreutils
           echo "$(brew --prefix coreutils)/libexec/gnubin" >> "$GITHUB_PATH"
           dir="$RUNNER_TEMP/PLINK tools"
           mkdir -p "$dir"
