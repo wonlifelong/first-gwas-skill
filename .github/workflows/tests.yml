@@ -137,3 +137,44 @@ jobs:
           if result.testsRun != 1 or result.skipped or not result.wasSuccessful():
               raise SystemExit("Real MaAsLin 2 integration must run and pass")
           PY
+
+  pyseer:
+    name: Real pyseer (1.4.2)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      REQUIRE_PYSEER: "1"
+      OPENBLAS_NUM_THREADS: "1"
+      OMP_NUM_THREADS: "1"
+      MKL_NUM_THREADS: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        id: driver
+        with:
+          python-version: "3.12"
+      - name: Install test driver dependencies
+        run: python -m pip install numpy
+      # pyseer 1.4.2 requires SciPy 1.7.0. Keep its interpreter separate.
+      - uses: mamba-org/setup-micromamba@v2
+        with:
+          environment-name: pyseer-ci
+          create-args: >-
+            --override-channels -c conda-forge -c bioconda
+            python=3.9 pyseer=1.4.2 numpy=1.21 pandas=1.5 statsmodels=0.13
+      - name: Verify pyseer and run real isolate association tests
+        shell: bash -el {0}
+        env:
+          TEST_PYTHON: ${{ steps.driver.outputs.python-path }}
+          PYTHONPATH: tests
+        run: |
+          set -euo pipefail
+          pyseer --version
+          "$TEST_PYTHON" - <<'PY'
+          import unittest
+          from test_microbe_isolate import IsolateTests
+          test = IsolateTests("test_real_pyseer")
+          result = unittest.TextTestRunner(verbosity=2).run(test)
+          if result.testsRun != 1 or result.skipped or not result.wasSuccessful():
+              raise SystemExit("Real pyseer integration must run and pass")
+          PY
