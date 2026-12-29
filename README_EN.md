@@ -121,6 +121,8 @@ For version 3 random-effect runs, keep `abundance.tsv`, `report.json`, `singular
 
 The plot JSON records `model_diagnostics.backend_check` as `matched` for full comparisons, `partial` for limited comparisons, `unavailable` for insufficient evidence or `not_applicable` for fixed-only runs. Missing backend files in older random-effect runs trigger warnings.
 
+The separate GitHub Actions job `Real MaAsLin 2 (1.15.1)` installs the pinned backend commit and checks three batch configurations, mixed-model diagnostics and provenance for both plots. Missing R, a version mismatch or a skipped test fails this job. With dependencies installed, set `REQUIRE_MAASLIN2=1` and run `python -m unittest discover -s tests -p test_microbe_abundance.py -k test_real_maaslin -v`.
+
 <a id="plots"></a>
 ### 5. Export PNG, PDF or SVG
 

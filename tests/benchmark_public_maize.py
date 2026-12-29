@@ -6,6 +6,8 @@ import json
 from pathlib import Path
 import sys
 import tempfile
+import time
+import urllib.error
 import urllib.request
 
 import numpy as np
@@ -22,6 +24,21 @@ FILES = {
 }
 
 
+def download(url):
+    """Retry transient HTTP failures only, before any checks on the source data."""
+    for attempt in range(4):
+        try:
+            with urllib.request.urlopen(url, timeout=60) as response:
+                return response.read()
+        except urllib.error.HTTPError as error:
+            error.close()
+            if error.code not in (502, 503, 504) or attempt == 3:
+                raise
+            delay = 2 ** (attempt + 1)
+            print(f"HTTP {error.code} fetching {url}, retrying in {delay}s", file=sys.stderr)
+            time.sleep(delay)
+
+
 def benchmark(source_dir=None):
     with tempfile.TemporaryDirectory() as directory:
         work = Path(directory)
@@ -30,8 +47,7 @@ def benchmark(source_dir=None):
                 data = (source_dir/name).read_bytes()
             else:
                 url = f"https://raw.githubusercontent.com/jiabowang/GAPIT/{COMMIT}/Documents/{name}"
-                with urllib.request.urlopen(url, timeout=60) as response:
-                    data = response.read()
+                data = download(url)
             if hashlib.sha256(data).hexdigest() != digest:
                 raise ValueError("Source checksum mismatch: " + name)
             (work/name).write_bytes(data)

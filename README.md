@@ -121,6 +121,8 @@ python3 microbe_abundance.py preflight --abundance "$m/asv.tsv" --input-type cou
 
 绘图 JSON 的 `model_diagnostics.backend_check` 记录后端核对范围。完整核对为 `matched`，旧格式只能核对部分信息时为 `partial`，缺少可核对证据为 `unavailable`，仅固定效应为 `not_applicable`。旧版随机效应结果缺少后端文件时会警告。
 
+GitHub Actions 的独立任务 `Real MaAsLin 2 (1.15.1)` 安装固定提交的真实后端，检查三种批次配置、随机效应拟合诊断及两种图的溯源校验。缺少 R、包版本不符或测试跳过都会使该任务失败。在已安装依赖的环境中，设置 `REQUIRE_MAASLIN2=1` 后运行 `python -m unittest discover -s tests -p test_microbe_abundance.py -k test_real_maaslin -v` 可复测。
+
 <a id="plots"></a>
 ### 5. 出图 · PNG、PDF 或 SVG
 
