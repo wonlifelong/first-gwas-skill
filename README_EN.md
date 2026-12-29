@@ -123,6 +123,8 @@ The plot JSON records `model_diagnostics.backend_check` as `matched` for full co
 
 The separate GitHub Actions job `Real MaAsLin 2 (1.15.1)` installs the pinned backend commit and checks three batch configurations, mixed-model diagnostics and provenance for both plots. Missing R, a version mismatch or a skipped test fails this job. With dependencies installed, set `REQUIRE_MAASLIN2=1` and run `python -m unittest discover -s tests -p test_microbe_abundance.py -k test_real_maaslin -v`.
 
+The standalone `Real pyseer (1.4.2)` CI job installs the backend from a pinned upstream commit in an isolated Python 3.10 environment. It checks sample alignment on shuffled synthetic inputs and compares effects and P values for kinship and identity matrices. Missing pyseer, a version mismatch or a skipped test fails the job. With pyseer 1.4.2 on PATH, set `REQUIRE_PYSEER=1` and run `python -m unittest discover -s tests -p test_microbe_isolate.py -k test_real_pyseer -v`.
+
 <a id="plots"></a>
 ### 5. Export PNG, PDF or SVG
 

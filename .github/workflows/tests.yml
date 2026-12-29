@@ -137,3 +137,41 @@ jobs:
           if result.testsRun != 1 or result.skipped or not result.wasSuccessful():
               raise SystemExit("Real MaAsLin 2 integration must run and pass")
           PY
+
+  pyseer:
+    name: Real pyseer (1.4.2)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      REQUIRE_PYSEER: "1"
+      OPENBLAS_NUM_THREADS: "1"
+      OMP_NUM_THREADS: "1"
+      MKL_NUM_THREADS: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.10"
+      - name: Install pinned upstream pyseer and its dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends gfortran bedtools
+          python -m pip install numpy==1.23.5 scipy==1.9.3 pandas==1.5.3 \
+            statsmodels==0.13.5 scikit-learn==1.2.2 matplotlib==3.7.5 \
+            pysam==0.23.3 pybedtools==0.12.0 dendropy==4.6.1 tqdm joblib
+          # Build the glmnet_python v1.0.2 fork specified by pyseer's setup.py.
+          python -m pip install --no-deps \
+            https://github.com/johnlees/glmnet_python/archive/94101a0d88cc8a5505e61d97df552b6e5defab7a.zip \
+            https://github.com/mgalardini/pyseer/archive/227c0b4247a80156075328b292cf5baea9d1b2f1.zip
+          python -m pip check
+          pyseer --version
+      - name: Run real isolate association tests
+        run: |
+          PYTHONPATH=tests python - <<'PY'
+          import unittest
+          from test_microbe_isolate import IsolateTests
+          test = IsolateTests("test_real_pyseer")
+          result = unittest.TextTestRunner(verbosity=2).run(test)
+          if result.testsRun != 1 or result.skipped or not result.wasSuccessful():
+              raise SystemExit("Real pyseer integration must run and pass")
+          PY
