@@ -93,13 +93,19 @@ def generate_slurm(a):
              "#SBATCH --output=slurm-%j.bootstrap.log"]
     if a.partition:
         lines.append(f"#SBATCH --partition={a.partition}")
+    # Python is already required by the generated job. Resolve symlinks and
+    # missing components, and compare paths without shell string-prefix rules.
+    check_paths = (
+        "import os, sys; "
+        "log, out = map(os.path.realpath, sys.argv[1:]); "
+        "sys.exit('Log directory must be outside the new analysis directory') "
+        "if os.path.commonpath([log, out]) == out else None"
+    )
+    check_command = shlex.join([a.python, "-c", check_paths])
     lines += ["set -euo pipefail", "set -o noclobber", f"cd -- {shlex.quote(a.workdir)}",
               f"log_dir={shlex.quote(logdir)}", f"run_out={shlex.quote(a.run_out)}",
-              'resolved_log=$(realpath -m -- "$log_dir")',
-              'resolved_out=$(realpath -m -- "$run_out")',
-              'if [[ "$resolved_log" == "$resolved_out" || "$resolved_log" == "$resolved_out/"* ]]; then',
-              '  echo "Log directory must be outside the new analysis directory" >&2; exit 1',
-              'fi', 'mkdir -p -- "$log_dir"',
+              f'{check_command} "$log_dir" "$run_out"',
+              'mkdir -p -- "$log_dir"',
               'job_id=${SLURM_JOB_ID:-manual}',
               'exec >"$log_dir/$job_id.out" 2>"$log_dir/$job_id.err"',
               f"bfile={shlex.quote(a.bfile)}",

@@ -138,13 +138,45 @@ class MainFixTests(unittest.TestCase):
         groups = np.repeat(['A', 'B', 'C'], 30)
         x = np.tile([0., 1., 2.], 30)
         y = np.random.default_rng(15).normal(size=90) + .4 * x
-        first = stress.audit(groups, y, x, 5, 19)
-        self.assertEqual(first, stress.audit(groups, y, x, 5, 19))
-        second = stress.audit(groups, y, x, 5, 20)
-        runs = [item['random_runs'] for item in first['groups'].values()]
-        self.assertNotEqual(runs[0], runs[1])
-        self.assertNotEqual(runs[1], runs[2])
-        self.assertNotEqual(runs[0], second['groups']['A']['random_runs'])
+        def run(seed):
+            with patch("stress.fit", wraps=stress.fit) as fitted:
+                report = stress.audit(groups, y, x, 5, seed)
+            self.assertEqual(report["full"]["status"], "ok")
+            for item in report["groups"].values():
+                self.assertEqual(item["random_estimable"], 5)
+                self.assertTrue(all(fit["status"] == "ok" for fit in item["random_runs"]))
+            # Each group has five random 60-sample fits and one leave-out fit.
+            draws = [call.args for call in fitted.call_args_list if len(call.args[0]) == 60]
+            self.assertEqual(len(draws), 18)
+            return report, [draws[i:i+5] for i in range(0, 18, 6)]
+
+        def compare(left, right):
+            if isinstance(left, dict):
+                self.assertEqual(left.keys(), right.keys())
+                for key in left:
+                    compare(left[key], right[key])
+            elif isinstance(left, list):
+                self.assertEqual(len(left), len(right))
+                for a, b in zip(left, right):
+                    compare(a, b)
+            elif isinstance(left, (float, np.floating)):
+                # BLAS/LAPACK may differ at the last few bits even on one host.
+                np.testing.assert_allclose(left, right, rtol=1e-12, atol=1e-14, equal_nan=False)
+            else:
+                self.assertEqual(left, right)
+
+        first, draws = run(19)
+        repeated, repeated_draws = run(19)
+        compare(first, repeated)
+        for group, repeated_group in zip(draws, repeated_draws):
+            for draw, repeated_draw in zip(group, repeated_group):
+                for values, repeated_values in zip(draw, repeated_draw):
+                    np.testing.assert_array_equal(values, repeated_values)
+
+        _, other_draws = run(20)
+        for a, b in ((draws[0], draws[1]), (draws[1], draws[2]),
+                     (draws[0], other_draws[0])):
+            self.assertTrue(any(not np.array_equal(x[2], y[2]) for x, y in zip(a, b)))
 
     def test_fit_retains_hc1_normal_inference(self):
         groups = np.repeat(['A', 'B'], 30)

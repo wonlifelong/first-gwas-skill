@@ -131,7 +131,7 @@ class PlantPlinkTests(unittest.TestCase):
             raise RuntimeError("PLINK 1.9 required: " + version.stdout)
 
     def test_real_plink_25_chromosomes_and_original_demos(self):
-        with tempfile.TemporaryDirectory() as directory:
+        with tempfile.TemporaryDirectory(prefix="GWAS plant ") as directory:
             root = Path(directory)
             prefix = root / "plant"
             command = [self.plink, "--chr-set", "25", "no-x", "no-y", "no-xy", "no-mt"]
@@ -160,3 +160,10 @@ class PlantPlinkTests(unittest.TestCase):
                 audited = cli("audit.py", "results", report["artifacts"]["association"], "--threshold", ".01")
                 self.assertEqual(audited.returncode, 0, audited.stderr)
                 self.assertEqual(json.loads(audited.stdout)["significant_rows"], report["genome_wide_sig_hits"])
+                for kind, source in (("manhattan", report["artifacts"]["association"]),
+                                     ("qq", report["artifacts"]["association"])):
+                    image = root / f"{model} {kind}.png"
+                    extra = ("--threshold", ".01") if kind == "manhattan" else ()
+                    plotted = cli("plot.py", kind, "--input", source, "--out", image, *extra)
+                    self.assertEqual(plotted.returncode, 0, plotted.stderr)
+                    self.assertTrue(image.read_bytes().startswith(b"\x89PNG"))
