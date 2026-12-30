@@ -336,8 +336,9 @@ jobs:
           import unittest
           from test_plant_preflight import PlantPlinkTests
           assert platform.machine() == "arm64"
-          result = unittest.TextTestRunner(verbosity=2).run(
-              PlantPlinkTests("test_real_plink_25_chromosomes_and_original_demos"))
+          suite = unittest.TestSuite([
+              PlantPlinkTests("test_real_plink_25_chromosomes_and_original_demos")])
+          result = unittest.TextTestRunner(verbosity=2).run(suite)
           if result.testsRun != 1 or result.skipped or not result.wasSuccessful():
               raise SystemExit("Rosetta PLINK integration must run and pass")
           PY
