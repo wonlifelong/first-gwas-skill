@@ -87,14 +87,35 @@ class BoundaryBugTests(unittest.TestCase):
         real.mkdir()
         alias = self.root/'alias directory'
         alias.symlink_to(real, target_is_directory=True)
-        output = real/'new'
-        args = self.slurm_args(str(output), str(alias/'new'/'logs'))
+        root_alias = self.root / "root alias"
+        root_alias.symlink_to("/", target_is_directory=True)
+        for i, (output, logs) in enumerate((
+            (real / "new", alias / "new" / "logs"),
+            (root_alias, self.root / "logs under root"),
+        )):
+            with self.subTest(output=output, logs=logs):
+                args = self.slurm_args(str(output), str(logs))
+                args.out = self.root / f"job {i}.sbatch"
+                args.workdir = str(self.root)
+                args.python = sys.executable
+                cluster.generate_slurm(args)
+                result = subprocess.run(["bash", str(args.out)], capture_output=True, text=True)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("outside", result.stderr)
+                self.assertFalse(logs.exists())
+        self.assertFalse((real / "new").exists())
+
+        # A sibling with the same textual prefix is a valid log directory.
+        output, logs = real / "new", alias / "new logs"
+        args = self.slurm_args(str(output), str(logs))
         args.workdir = str(self.root)
         args.python = sys.executable
+        args.bfile = str(self.root / "missing input")
         cluster.generate_slurm(args)
-        result = subprocess.run(['bash', str(self.root/'job.sbatch')], capture_output=True, text=True)
+        result = subprocess.run(["bash", str(args.out)], capture_output=True, text=True)
         self.assertNotEqual(result.returncode, 0)
-        self.assertIn('outside', result.stderr)
+        self.assertTrue(logs.is_dir())
+        self.assertIn("Missing input", (logs / "manual.err").read_text())
         self.assertFalse(output.exists())
 
     def test_plot_closes_figure_when_input_changes(self):

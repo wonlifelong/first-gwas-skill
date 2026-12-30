@@ -141,6 +141,10 @@ class MainFixTests(unittest.TestCase):
         def run(seed):
             with patch("stress.fit", wraps=stress.fit) as fitted:
                 report = stress.audit(groups, y, x, 5, seed)
+            self.assertEqual(report["full"]["status"], "ok")
+            for item in report["groups"].values():
+                self.assertEqual(item["random_estimable"], 5)
+                self.assertTrue(all(fit["status"] == "ok" for fit in item["random_runs"]))
             # Each group has five random 60-sample fits and one leave-out fit.
             draws = [call.args for call in fitted.call_args_list if len(call.args[0]) == 60]
             self.assertEqual(len(draws), 18)
@@ -157,7 +161,7 @@ class MainFixTests(unittest.TestCase):
                     compare(a, b)
             elif isinstance(left, (float, np.floating)):
                 # BLAS/LAPACK may differ at the last few bits even on one host.
-                np.testing.assert_allclose(left, right, rtol=1e-12, atol=1e-14)
+                np.testing.assert_allclose(left, right, rtol=1e-12, atol=1e-14, equal_nan=False)
             else:
                 self.assertEqual(left, right)
 
@@ -173,7 +177,6 @@ class MainFixTests(unittest.TestCase):
         for a, b in ((draws[0], draws[1]), (draws[1], draws[2]),
                      (draws[0], other_draws[0])):
             self.assertTrue(any(not np.array_equal(x[2], y[2]) for x, y in zip(a, b)))
-
 
     def test_fit_retains_hc1_normal_inference(self):
         groups = np.repeat(['A', 'B'], 30)
