@@ -296,24 +296,23 @@ jobs:
           test "$(uname -m)" = arm64
           python -c 'import platform, numpy, matplotlib; print(platform.machine(), numpy.__version__, matplotlib.__version__); assert platform.machine() == "arm64"'
           Rscript --vanilla -e 'print(R.version); stopifnot(R.version$arch %in% c("aarch64", "arm64"))'
-      - uses: mamba-org/setup-micromamba@v2
-        id: native-plink
-        with:
-          environment-name: plink-arm
-          create-args: >-
-            --channel conda-forge
-            --channel bioconda
-            --strict-channel-priority
-            plink=1.90b7.7=h749606d_1
-          init-shell: none
-      - name: Verify native ARM64 PLINK and its version
+      - name: Install and verify both PLINK 1.9 architecture slices
         run: |
-          plink="${{ steps.native-plink.outputs.environment-path }}/bin/plink"
-          test "$(lipo -archs "$plink")" = arm64
-          file "$plink"
-          "$plink" --version
-          "$plink" --version | grep -F 'PLINK v1.9.0-b.8 64-bit (22 Oct 2024)'
-          echo "PLINK=$plink" >> "$GITHUB_ENV"
+          dir="$RUNNER_TEMP/PLINK tools"
+          mkdir -p "$dir"
+          curl -fsSL --retry 4 https://s3.amazonaws.com/plink1-assets/plink_mac_20241022.zip -o "$RUNNER_TEMP/plink-universal.zip"
+          unzip -q "$RUNNER_TEMP/plink-universal.zip" -d "$dir"
+          lipo -archs "$dir/plink"
+          lipo "$dir/plink" -thin arm64 -output "$dir/plink arm64"
+          lipo "$dir/plink" -thin x86_64 -output "$dir/plink x86_64"
+          chmod +x "$dir/plink arm64" "$dir/plink x86_64"
+          test "$(lipo -archs "$dir/plink arm64")" = arm64
+          test "$(lipo -archs "$dir/plink x86_64")" = x86_64
+          file "$dir/plink arm64" "$dir/plink x86_64"
+          "$dir/plink arm64" --version
+          "$dir/plink arm64" --version | grep -F 'PLINK v1.9.0-b.7.7 64-bit (22 Oct 2024)'
+          echo "PLINK=$dir/plink arm64" >> "$GITHUB_ENV"
+          echo "PLINK_INTEL=$dir/plink x86_64" >> "$GITHUB_ENV"
       - name: Run full native ARM64 regression suite
         run: python tests/run_ci_regressions.py
       - name: Prepare and verify Intel PLINK through Rosetta
@@ -325,16 +324,11 @@ jobs:
           translated_arch="$(/usr/bin/arch -x86_64 /usr/bin/uname -m)"
           echo "Rosetta x86_64 process architecture: $translated_arch"
           test "$translated_arch" = x86_64
-          dir="$RUNNER_TEMP/Intel PLINK tools"
-          mkdir -p "$dir"
-          curl -fsSL --retry 4 https://s3.amazonaws.com/plink1-assets/plink_mac_20241022.zip -o "$RUNNER_TEMP/plink-intel.zip"
-          unzip -q "$RUNNER_TEMP/plink-intel.zip" -d "$dir"
-          chmod +x "$dir/plink"
-          test "$(lipo -archs "$dir/plink")" = x86_64
-          file "$dir/plink"
-          "$dir/plink" --version
-          "$dir/plink" --version | grep -F 'PLINK v1.9.0-b.7.7'
-          echo "PLINK=$dir/plink" >> "$GITHUB_ENV"
+          test "$(lipo -archs "$PLINK_INTEL")" = x86_64
+          file "$PLINK_INTEL"
+          "$PLINK_INTEL" --version
+          "$PLINK_INTEL" --version | grep -F 'PLINK v1.9.0-b.7.7 64-bit (22 Oct 2024)'
+          echo "PLINK=$PLINK_INTEL" >> "$GITHUB_ENV"
       - name: Verify native Python calling Intel PLINK and plotting results
         run: |
           PYTHONPATH=.:tests python - <<'PY'
