@@ -322,7 +322,9 @@ jobs:
             sudo softwareupdate --install-rosetta --agree-to-license
           fi
           /usr/bin/arch -x86_64 /usr/bin/true
-          test "$(/usr/bin/arch -x86_64 /usr/sbin/sysctl -in sysctl.proc_translated)" = 1
+          translated_arch="$(/usr/bin/arch -x86_64 /usr/bin/uname -m)"
+          echo "Rosetta x86_64 process architecture: $translated_arch"
+          test "$translated_arch" = x86_64
           dir="$RUNNER_TEMP/Intel PLINK tools"
           mkdir -p "$dir"
           curl -fsSL --retry 4 https://s3.amazonaws.com/plink1-assets/plink_mac_20241022.zip -o "$RUNNER_TEMP/plink-intel.zip"
