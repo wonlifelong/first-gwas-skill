@@ -312,7 +312,7 @@ jobs:
           test "$(lipo -archs "$plink")" = arm64
           file "$plink"
           "$plink" --version
-          "$plink" --version | grep -E 'PLINK v1\.9(0b7\.7|\.0-b\.7\.7)'
+          "$plink" --version | grep -F 'PLINK v1.9.0-b.8 64-bit (22 Oct 2024)'
           echo "PLINK=$plink" >> "$GITHUB_ENV"
       - name: Run full native ARM64 regression suite
         run: python tests/run_ci_regressions.py

@@ -148,7 +148,7 @@ python3 plot.py qq --input crop/height.assoc.linear --dpi 300 --out height-qq.pn
 - **GitHub Actions** · Python 3.10、3.12 均通过回归、PLINK 示例、出图、GEMMA 扩展流程和植物教学流程。公开玉米数据校验另需联网。[主分支运行记录](https://github.com/wonlifelong/first-gwas-skill/actions/runs/51335125316)
 - **验证范围** · CI 使用合成样例运行 GWASpoly、pyseer 和 MaAsLin 2 真实后端。实际研究仍需检查群体结构、模型适用性和统计校准。
 
-跨平台 CI 在 Windows Server 2025 和 Intel macOS 15 上使用 Python 3.12、PLINK 1.9（2024-10-22）、基础 R 与绘图依赖，运行完整回归测试。真实 PLINK 示例覆盖含空格的路径和 PNG 输出。Windows 跳过两个 POSIX Bash/符号链接运行测试，它们由 Linux 和 macOS 验证；Slurm 路径检查使用已配置的 Python 解析符号链接和未创建的目录，兼容 Linux 和 macOS。GEMMA 真实运行及三个固定版本真实后端由 Linux 流程覆盖。Slurm 仅验证脚本生成和运行前路径检查，不提交调度任务。Apple Silicon 独立 CI 使用 macOS 15 原生 ARM64 Python 3.12、R 4.4.3 和 Bioconda PLINK 1.90b7.7（固定构建 h749606d_1）执行完整回归。另在同一 ARM64 Python 环境通过 Rosetta 调用官方 Intel PLINK 1.9（2024-10-22），复测含空格路径、真实线性/逻辑回归、结果核对及 Manhattan、QQ 图输出。CI 校验运行器、解释器、R 和 PLINK 的架构，Rosetta 不可用或测试跳过均使对应任务失败。三个真实后端和真实 GEMMA 仍仅在 Linux 验证。Rosetta 覆盖 Intel PLINK 子进程，不覆盖整个 Python/R 译码环境。
+跨平台 CI 在 Windows Server 2025 和 Intel macOS 15 上使用 Python 3.12、PLINK 1.9（2024-10-22）、基础 R 与绘图依赖，运行完整回归测试。真实 PLINK 示例覆盖含空格的路径和 PNG 输出。Windows 跳过两个 POSIX Bash/符号链接运行测试，它们由 Linux 和 macOS 验证；Slurm 路径检查使用已配置的 Python 解析符号链接和未创建的目录，兼容 Linux 和 macOS。GEMMA 真实运行及三个固定版本真实后端由 Linux 流程覆盖。Slurm 仅验证脚本生成和运行前路径检查，不提交调度任务。Apple Silicon 独立 CI 使用 macOS 15 原生 ARM64 Python 3.12、R 4.4.3 和 Bioconda PLINK 包 1.90b7.7（固定构建 h749606d_1，实际二进制报告 1.9.0-b.8，2024-10-22）执行完整回归。另在同一 ARM64 Python 环境通过 Rosetta 调用官方 Intel PLINK 1.9（2024-10-22），复测含空格路径、真实线性/逻辑回归、结果核对及 Manhattan、QQ 图输出。CI 校验运行器、解释器、R 和 PLINK 的架构，Rosetta 不可用或测试跳过均使对应任务失败。三个真实后端和真实 GEMMA 仍仅在 Linux 验证。Rosetta 覆盖 Intel PLINK 子进程，不覆盖整个 Python/R 译码环境。
 
 ## 研究使用与致谢
 
