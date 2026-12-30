@@ -83,13 +83,14 @@ class BoundaryBugTests(unittest.TestCase):
 
     @unittest.skipUnless(os.name == 'posix' and shutil.which('bash'), 'Linux runtime path test')
     def test_slurm_runtime_rejects_symlink_alias_before_creating_output(self):
-        real = self.root/'real'
+        real = self.root/'real directory'
         real.mkdir()
-        alias = self.root/'alias'
+        alias = self.root/'alias directory'
         alias.symlink_to(real, target_is_directory=True)
         output = real/'new'
         args = self.slurm_args(str(output), str(alias/'new'/'logs'))
         args.workdir = str(self.root)
+        args.python = sys.executable
         cluster.generate_slurm(args)
         result = subprocess.run(['bash', str(self.root/'job.sbatch')], capture_output=True, text=True)
         self.assertNotEqual(result.returncode, 0)

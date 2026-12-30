@@ -256,11 +256,9 @@ jobs:
           Invoke-WebRequest https://s3.amazonaws.com/plink1-assets/plink_win64_20241022.zip -OutFile $zip
           Expand-Archive -LiteralPath $zip -DestinationPath $dir
           "PLINK=$(Join-Path $dir plink.exe)" >> $env:GITHUB_ENV
-      - name: Install native Intel macOS PLINK 1.9 and GNU realpath
+      - name: Install native Intel macOS PLINK 1.9
         if: runner.os == 'macOS'
         run: |
-          brew list --versions coreutils || HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_UPGRADE=1 brew install coreutils
-          echo "$(brew --prefix coreutils)/libexec/gnubin" >> "$GITHUB_PATH"
           dir="$RUNNER_TEMP/PLINK tools"
           mkdir -p "$dir"
           curl -fsSL --retry 4 https://s3.amazonaws.com/plink1-assets/plink_mac_20241022.zip -o "$RUNNER_TEMP/plink.zip"

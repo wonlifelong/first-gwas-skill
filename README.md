@@ -148,7 +148,7 @@ python3 plot.py qq --input crop/height.assoc.linear --dpi 300 --out height-qq.pn
 - **GitHub Actions** · Python 3.10、3.12 均通过回归、PLINK 示例、出图、GEMMA 扩展流程和植物教学流程。公开玉米数据校验另需联网。[主分支运行记录](https://github.com/wonlifelong/first-gwas-skill/actions/runs/51335125316)
 - **验证范围** · CI 使用合成样例运行 GWASpoly、pyseer 和 MaAsLin 2 真实后端。实际研究仍需检查群体结构、模型适用性和统计校准。
 
-跨平台 CI 在 Windows Server 2025 和 Intel macOS 15 上使用 Python 3.12、PLINK 1.9（2024-10-22）、基础 R 与绘图依赖，运行完整回归测试。真实 PLINK 示例覆盖含空格的路径和 PNG 输出。Windows 跳过两个 POSIX Bash/符号链接运行测试，它们由 Linux 和 macOS 验证；macOS 使用 GNU coreutils 提供 Slurm 脚本所需的 realpath。GEMMA 真实运行及三个固定版本真实后端由 Linux 流程覆盖。Slurm 仅验证脚本生成和运行前路径检查，不提交调度任务。macOS CI 当前验证 Intel 架构。
+跨平台 CI 在 Windows Server 2025 和 Intel macOS 15 上使用 Python 3.12、PLINK 1.9（2024-10-22）、基础 R 与绘图依赖，运行完整回归测试。真实 PLINK 示例覆盖含空格的路径和 PNG 输出。Windows 跳过两个 POSIX Bash/符号链接运行测试，它们由 Linux 和 macOS 验证；Slurm 路径检查使用已配置的 Python 解析符号链接和未创建的目录，兼容 Linux 和 macOS。GEMMA 真实运行及三个固定版本真实后端由 Linux 流程覆盖。Slurm 仅验证脚本生成和运行前路径检查，不提交调度任务。macOS CI 当前验证 Intel 架构。
 
 ## 研究使用与致谢
 

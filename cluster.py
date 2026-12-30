@@ -93,10 +93,13 @@ def generate_slurm(a):
              "#SBATCH --output=slurm-%j.bootstrap.log"]
     if a.partition:
         lines.append(f"#SBATCH --partition={a.partition}")
+    # Python is already required by the generated job. Resolve missing path
+    # components and symlinks on POSIX hosts without GNU-specific realpath flags.
+    resolve_path = shlex.join([a.python, "-c", "import os, sys; print(os.path.realpath(sys.argv[1]))"])
     lines += ["set -euo pipefail", "set -o noclobber", f"cd -- {shlex.quote(a.workdir)}",
               f"log_dir={shlex.quote(logdir)}", f"run_out={shlex.quote(a.run_out)}",
-              'resolved_log=$(realpath -m -- "$log_dir")',
-              'resolved_out=$(realpath -m -- "$run_out")',
+              f'resolved_log=$({resolve_path} "$log_dir")',
+              f'resolved_out=$({resolve_path} "$run_out")',
               'if [[ "$resolved_log" == "$resolved_out" || "$resolved_log" == "$resolved_out/"* ]]; then',
               '  echo "Log directory must be outside the new analysis directory" >&2; exit 1',
               'fi', 'mkdir -p -- "$log_dir"',
