@@ -270,3 +270,78 @@ jobs:
           python -c "import os, subprocess; subprocess.run([os.environ['PLINK'], '--version'], check=True); subprocess.run(['Rscript', '--version'], check=True)"
       - name: Run regression tests with explicit platform limits
         run: python tests/run_ci_regressions.py
+
+  apple-silicon:
+    name: Regression (macOS ARM64, Python 3.12)
+    runs-on: macos-15
+    timeout-minutes: 25
+    env:
+      REQUIRE_PLINK: "1"
+      MPLBACKEND: Agg
+      PYTHONUTF8: "1"
+      PYTHONPATH: "."
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          architecture: arm64
+      - uses: r-lib/actions/setup-r@v2
+        with:
+          r-version: "4.4.3"
+      - name: Install plotting dependencies
+        run: python -m pip install numpy matplotlib "pycirclize>=1.7"
+      - name: Require native ARM64 Python and R
+        run: |
+          test "$(uname -m)" = arm64
+          python -c 'import platform, numpy, matplotlib; print(platform.machine(), numpy.__version__, matplotlib.__version__); assert platform.machine() == "arm64"'
+          Rscript --vanilla -e 'print(R.version); stopifnot(R.version$arch %in% c("aarch64", "arm64"))'
+      - uses: mamba-org/setup-micromamba@v2
+        id: native-plink
+        with:
+          environment-name: plink-arm
+          create-args: >-
+            --channel conda-forge
+            --channel bioconda
+            --strict-channel-priority
+            plink=1.90b7.7=h749606d_1
+          init-shell: none
+      - name: Verify native ARM64 PLINK and its version
+        run: |
+          plink="${{ steps.native-plink.outputs.environment-path }}/bin/plink"
+          test "$(lipo -archs "$plink")" = arm64
+          file "$plink"
+          "$plink" --version
+          "$plink" --version | grep -E 'PLINK v1\.9(0b7\.7|\.0-b\.7\.7)'
+          echo "PLINK=$plink" >> "$GITHUB_ENV"
+      - name: Run full native ARM64 regression suite
+        run: python tests/run_ci_regressions.py
+      - name: Prepare and verify Intel PLINK through Rosetta
+        run: |
+          if ! /usr/bin/arch -x86_64 /usr/bin/true; then
+            sudo softwareupdate --install-rosetta --agree-to-license
+          fi
+          /usr/bin/arch -x86_64 /usr/bin/true
+          test "$(/usr/bin/arch -x86_64 /usr/sbin/sysctl -in sysctl.proc_translated)" = 1
+          dir="$RUNNER_TEMP/Intel PLINK tools"
+          mkdir -p "$dir"
+          curl -fsSL --retry 4 https://s3.amazonaws.com/plink1-assets/plink_mac_20241022.zip -o "$RUNNER_TEMP/plink-intel.zip"
+          unzip -q "$RUNNER_TEMP/plink-intel.zip" -d "$dir"
+          chmod +x "$dir/plink"
+          test "$(lipo -archs "$dir/plink")" = x86_64
+          file "$dir/plink"
+          "$dir/plink" --version
+          "$dir/plink" --version | grep -F 'PLINK v1.9.0-b.7.7'
+          echo "PLINK=$dir/plink" >> "$GITHUB_ENV"
+      - name: Verify native Python calling Intel PLINK and plotting results
+        run: |
+          PYTHONPATH=.:tests python - <<'PY'
+          import platform
+          import unittest
+          from test_plant_preflight import PlantPlinkTests
+          assert platform.machine() == "arm64"
+          result = unittest.TextTestRunner(verbosity=2).run(
+              PlantPlinkTests("test_real_plink_25_chromosomes_and_original_demos"))
+          if result.testsRun != 1 or result.skipped or not result.wasSuccessful():
+              raise SystemExit("Rosetta PLINK integration must run and pass")
+          PY
