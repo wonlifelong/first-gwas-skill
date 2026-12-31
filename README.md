@@ -33,6 +33,10 @@
 | 微生物 | 混淆分离株与群落的分析单位，或对 CLR 再取对数 | 两个入口独立校验矩阵和模型，CLR 强制搭配 `--transform none` |
 | 出图 | 只剩图片，找不到输入文件、参数或代码版本 | 同名 `.json` 保存输入、脚本和输出 SHA-256，以及命令、主题版本和 DPI |
 
+PLINK 1.9 会把协变量中的数值 `-9` 也当作缺失。线性和逻辑关联在导出时仅将冲突列乘以可逆的 2 的整数次幂，报告中的 `plink_covariate_multipliers` 记录乘数。原表和表型缺失规则保持不变。请检查历史运行的 association.log 和 NMISS。FAM 必须使用无 BOM 的 UTF-8，非有限协变量会被拒绝。
+
+QQ、Manhattan 和区域图将报告为零的 P 值用上三角标在正 P 值范围上方，实际大小未知。QQ 排序使用原始十进制 P 值。组内精确拟合仅保留描述性斜率。HC1 使用渐近正态推断，小样本结果应作为探索性证据。
+
 <a id="start"></a>
 ## 快速上手
 
@@ -111,9 +115,11 @@ python3 microbe_abundance.py preflight --abundance "$m/asv.tsv" --input-type cou
 
 例如 `ok / fitted / converged / TRUE` 表示有数值结果且已收敛，但拟合奇异。按列名读取，避免依赖固定列数。
 
-绘制丰度热图时使用 `heatmap --input-format effects`，绘制 QQ 图时使用 `qq --input-format microbe`。QQ 图仍需同目录中与结果表匹配的 `report.json`。热图行名中的 S、N、F、U 分别表示奇异拟合、未收敛、拟合失败和诊断不全，多个标记可同时出现。QQ 图用红圈标出带提示的有效检验。图下注明各类涉及的特征数，同一特征的多个对比只计一次。stderr 和图旁的 `.json` 文件列出特征名。
+绘制丰度热图时使用 `heatmap --input-format effects`，绘制 QQ 图时使用 `qq --input-format microbe`。QQ 图仍需同目录中与结果表匹配的 `report.json`。热图右侧四列 S、N、F、U 分别表示奇异拟合、未收敛、拟合失败和诊断不全，多个标记可同时出现。QQ 图用红圈标出带提示的有效检验。图下注明各类涉及的特征数，同一特征的多个对比只计一次。stderr 和图旁的 `.json` 文件列出特征名。
 
 带提示的数值仍按原规则绘制。缺失效应显示为灰色，缺少有效 P 值的检验没有 QQ 点，相关诊断仍纳入汇总。旧版八列表会注明诊断不可用。三列诊断不齐、取值无效或同一特征跨对比的诊断不一致时停止绘图。
+
+每个色块对应同一行的一个诊断，灰度打印时按列位置和列头识别。图中优先标注异常特征，最多显示 40 个行名。行名省略时，图上数字为从上到下的行号（从 1 开始），完整对照表保存在图片路径后加 `.rows.tsv` 的文件中，例如 `effects.png.rows.tsv`（ROW、FEATURE、FLAGS）。旧八列表没有诊断栏，空标记表示无可用诊断。PNG、PDF、SVG 使用相同规则。
 
 绘图前会核对同目录的 `report.json`。新版报告（`fit_diagnostics_version=3`）按特征保存 `fit_status`、`convergence` 和 `singular`。绘图时核对结果表哈希、特征集合、三项诊断和报告中已有的异常名单。报告中的 `convergence=fit_failed` 对应表中的 `FIT_STATUS=fit_failed` 和 `CONVERGENCE_STATUS=not_applicable`。发现冲突会停止出图。固定效应模型的 `singular=null` 对应表中 `NA`。
 

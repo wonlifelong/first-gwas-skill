@@ -60,6 +60,10 @@ def fit(groups, dosage, trait):
     if leverage > MAX_PARTIAL_LEVERAGE:
         return dict(result, status="high_partial_leverage")
     residual = trait - beta * dosage
+    # Exact fits can leave roundoff-sized residuals after group centering.
+    scale = max(np.max(np.abs(trait)), abs(beta) * np.max(np.abs(dosage)))
+    if np.max(np.abs(residual)) <= 8 * np.finfo(float).eps * n * scale:
+        return dict(result, status="zero_standard_error")
     score = dosage * residual
     se = math.sqrt(float(score @ score) * n / (n - len(levels) - 1)) / information
     if not math.isfinite(beta) or not math.isfinite(se):

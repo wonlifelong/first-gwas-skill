@@ -33,6 +33,10 @@ All four previews were rendered from synthetic data by the repository’s [plot.
 | Microbes | Sample and feature axes get swapped, or CLR is logged twice | Separate isolate and community validators check matrix orientation and model. CLR requires `--transform none`. |
 | Figures | A plot loses its connection to the inputs | The adjacent `.json` records SHA-256 hashes of inputs, scripts and output, plus the command, theme version and DPI. |
 
+PLINK 1.9 also treats numeric `-9` in covariates as missing. For linear and logistic regression, the exported copy rescales only affected columns by reversible powers of two. The report records these factors in `plink_covariate_multipliers`. Original data and phenotype missing codes are unchanged. Check association.log and NMISS for earlier runs. Use UTF-8 without BOM for FAM files. Nonfinite covariates are rejected.
+
+QQ, Manhattan and regional plots show reported zero P values as triangles above the positive P range. Their magnitudes are unknown. QQ ranks use the original decimal P values. Exact within-group fits retain descriptive slopes only. HC1 uses asymptotic normal inference. Treat small-sample results as exploratory.
+
 <a id="start"></a>
 ## Quickstart
 
@@ -111,9 +115,11 @@ In `abundance.tsv`, the original `STATUS` describes numerical availability for o
 
 For example, `ok / fitted / converged / TRUE` indicates a numerical estimate from a converged but singular fit. Read columns by name to accommodate the wider table.
 
-Use `heatmap --input-format effects` or `qq --input-format microbe` for abundance results. QQ plots still require the matching `report.json` beside the input. Heatmap row codes S, N, F and U indicate singularity, nonconvergence, fit failure and incomplete assessment. Codes may overlap. Red rings mark valid QQ points with model warnings. Captions count distinct features per category across contrasts. stderr and the plot's JSON sidecar list affected features.
+Use `heatmap --input-format effects` or `qq --input-format microbe` for abundance results. QQ plots still require the matching `report.json` beside the input. The four diagnostic columns S, N, F and U beside the heatmap indicate singularity, nonconvergence, fit failure and incomplete assessment. Codes may overlap. Red rings mark valid QQ points with model warnings. Captions count distinct features per category across contrasts. stderr and the plot's JSON sidecar list affected features.
 
 Flagged numerical estimates remain in the plot. Missing effects appear in gray. Tests without a valid P value have no QQ point, but their diagnostics still count. Legacy eight-column tables are labeled as lacking diagnostics. Partial diagnostic columns, invalid values and inconsistent diagnoses across contrasts stop plotting.
+
+Each filled cell marks one diagnosis on the same row. Read column positions and headings in grayscale. Up to 40 row labels are shown, prioritizing flagged features. When labels are omitted, numbers count from 1 at the top. The complete ROW, FEATURE, FLAGS table is saved by appending `.rows.tsv` to the image path, e.g. `effects.png.rows.tsv`. Legacy eight-column tables omit the strip and have no diagnostic information for blank flags. This applies to PNG, PDF and SVG.
 
 Plots check the adjacent `report.json`. New reports (`fit_diagnostics_version=3`) store `fit_status`, `convergence` and `singular` per feature. Conflicts in the table hash, feature set, diagnostics or available summary lists stop rendering. Report `convergence=fit_failed` maps to table `FIT_STATUS=fit_failed` and `CONVERGENCE_STATUS=not_applicable`. Fixed-only fits use `singular=null` and table `NA`.
 

@@ -5,6 +5,7 @@ import math
 from pathlib import Path
 
 from audit import numeric_value, sample_table
+from io_utils import fam_fields
 from phenotype import fam_phenotypes
 
 PhenotypeRow = tuple[tuple[str, str], float | None]
@@ -35,14 +36,12 @@ def external_phenotypes(args: Namespace) -> list[PhenotypeRow] | None:
         return None
     table = sample_table(pheno, [trait])
     rows = []
-    with Path(str(args.bfile) + ".fam").open(encoding="utf-8") as stream:
-        for line in stream:
-            if line.strip():
-                key = tuple(line.split()[:2])
-                value = numeric_value(table[key][0], allow_plink_minus9=True) if key in table else None
-                if value is not None and not math.isfinite(value):
-                    raise ValueError("Phenotypes must be finite or missing")
-                rows.append((key, value))
+    for fields in fam_fields(str(args.bfile) + ".fam"):
+        key = tuple(fields[:2])
+        value = numeric_value(table[key][0], allow_plink_minus9=True) if key in table else None
+        if value is not None and not math.isfinite(value):
+            raise ValueError("Phenotypes must be finite or missing")
+        rows.append((key, value))
     return rows
 
 
