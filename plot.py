@@ -1,5 +1,6 @@
 """Plot PLINK 1.9 results and candidate SNP data. Requires NumPy and Matplotlib."""
 import argparse
+import csv
 from decimal import Decimal
 import hashlib
 import json
@@ -78,11 +79,11 @@ def association_plot(args, metadata=None):
             ("valid_microbe_tests" if microbial else "valid_additive_tests"): len(p), "missing_p": skipped, "zero_p": zero_count}
         if args.kind == "qq":
             metadata.setdefault("warnings", []).extend(qq_messages(len(p)))
-    observed = np.array([-float(value.log10()) if value else -math.log10(np.nextafter(0., 1.)) for value in p])
+    observed = np.array(theme.p_heights(p, args.threshold if args.kind == "manhattan" else None))
     fig, ax = plt.subplots(figsize=(10, 5), layout="constrained")
     if args.kind == "qq":
         expected = -np.log10((np.arange(len(p)) + .5) / len(p))
-        order = np.argsort(-observed, kind="stable")
+        order = np.argsort(p, kind="stable")
         ax.scatter(expected, observed[order], s=12, color=theme.PRIMARY_TEAL)
         if flags:
             marked = np.array([valid_rows[i]["FEATURE"] in flags for i in order])
@@ -90,7 +91,10 @@ def association_plot(args, metadata=None):
                 ax.scatter(expected[marked], observed[order][marked], s=48, facecolors="none",
                            edgecolors=theme.THRESHOLD_RED, linewidths=1.2, zorder=3)
                 diagnostic_caption += "\nRed rings mark tests with model warnings"
-        limit = max(expected.max(), observed.max())
+        if zero_count:
+            ax.scatter(expected[:zero_count], observed[order[:zero_count]], marker="^",
+                       color=theme.PRIMARY_TEAL, s=26)
+        limit = expected.max()
         ax.plot([0, limit], [0, limit], color=theme.NEUTRAL_GRAY, linestyle="--")
         ax.set(xlabel="Expected -log10(P)", ylabel="Observed -log10(P)")
     else:
@@ -103,6 +107,11 @@ def association_plot(args, metadata=None):
             bp = np.array([row[1] for row in rows])[selected]
             ax.scatter(bp + offset, observed[selected], s=10,
                        color=[theme.PRIMARY_STEEL, theme.PRIMARY_TEAL][index % 2], rasterized=True)
+            if zero_count:
+                zeros = p[selected] == 0
+                if zeros.any():
+                    ax.scatter(bp[zeros] + offset, observed[selected][zeros], marker="^", s=26,
+                               color=[theme.PRIMARY_STEEL, theme.PRIMARY_TEAL][index % 2])
             ticks.append(offset + (bp.min() + bp.max()) / 2)
             offset += max(int(bp.max()), 1) * 1.04
         ax.set_xticks(ticks, chromosomes, rotation=45)
@@ -112,7 +121,9 @@ def association_plot(args, metadata=None):
         ax.legend()
     ax.set_title(args.title or args.kind.upper())
     caption = (f"{len(p):,} valid {family} tests; {skipped:,} missing P values; "
-               f"{zero_count} zero P values capped at the floating-point limit")
+               f"{zero_count} zero P values")
+    if zero_count:
+        caption += " (triangles above scale, exact magnitudes unknown)"
     if args.kind == "qq":
         caption += "\nUse all tested markers from one analysis; input completeness is unverified."
         for message in qq_messages(len(p)):
@@ -364,6 +375,15 @@ def main():
         try:
             with sidecar.open("x", encoding="utf-8") as record:
                 created.append(sidecar)
+                row_map = metadata.get("heatmap", {}).pop("row_map", None)
+                if row_map:
+                    mapping = Path(str(args.out) + ".rows.tsv")
+                    with mapping.open("x", encoding="utf-8", newline="") as table:
+                        created.append(mapping)
+                        writer = csv.writer(table, delimiter="\t", lineterminator="\n")
+                        writer.writerow(("ROW", "FEATURE", "FLAGS"))
+                        writer.writerows(row_map)
+                    metadata["heatmap"]["row_table"] = mapping.name
                 with args.out.open("xb") as stream:
                     created.append(args.out)
                     fig.savefig(stream, format=args.out.suffix[1:].lower(), dpi=args.dpi,

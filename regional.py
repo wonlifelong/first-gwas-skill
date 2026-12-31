@@ -129,13 +129,13 @@ def plot_region(args):
                              squeeze=False, layout="constrained")
     try:
         ax = axes[0, 0]
+        heights = dict(zip(region, theme.p_heights((row[2] for row in region.values()), args.threshold)))
         for known in (False, True):
             points = [(snp, row) for snp, row in region.items() if (snp in ld) == known]
             if not points:
                 continue
             x = [row[1] / 1e6 for _, row in points]
-            y = [-float(row[2].log10()) if row[2] else -math.log10(5e-324)
-                 for _, row in points]
+            y = [heights[snp] for snp, _ in points]
             if known:
                 dots = ax.scatter(x, y, c=[ld[snp] for snp, _ in points],
                                   vmin=0, vmax=1, cmap="viridis", s=30)
@@ -144,7 +144,11 @@ def plot_region(args):
                 ax.scatter(x, y, color=theme.MISSING_GRAY, s=25, label="LD unavailable")
                 ax.legend()
         lead = region[args.lead]
-        lead_y = -float(lead[2].log10()) if lead[2] else -math.log10(5e-324)
+        zeros = [snp for snp, row in region.items() if not row[2]]
+        if zeros:
+            ax.scatter([region[s][1]/1e6 for s in zeros], [heights[s] for s in zeros],
+                       marker="^", facecolors="none", edgecolors="black", s=72)
+        lead_y = heights[args.lead]
         ax.scatter([lead[1]/1e6], [lead_y], marker="*", s=150, facecolors="none", edgecolors="black")
         ax.axhline(-math.log10(args.threshold), color=theme.THRESHOLD_RED, linestyle="--")
         ax.set(ylabel="-log10(P)", title=args.title or args.lead,
@@ -152,7 +156,7 @@ def plot_region(args):
         theme.apply_publication_style(ax, grid=True)
         axes[-1, 0].set_xlabel(f"Chromosome {chrom} position (Mb)")
         fig.supxlabel(f"Assembly: {args.build}. LD source must match the study panel. "
-                      "Zero P values capped at the floating-point limit.", fontsize=theme.TICK_SIZE)
+                      "Zero P: triangles above scale, magnitude unknown.", fontsize=theme.TICK_SIZE)
         if args.annotation:
             _draw_genes(axes[1, 0], genes, low, high)
         return fig

@@ -1,7 +1,8 @@
 """Align numeric external covariates and validate the complete-case design."""
 import math
 
-from audit import sample_table, numeric_value, dependent_covariates
+from audit import sample_table, covariate_values, dependent_covariates
+from io_utils import fam_fields
 from phenotype import fam_phenotypes
 
 
@@ -17,9 +18,7 @@ def load(args):
     rows = sample_table(path, names)
     complete = {}
     for key, tokens in rows.items():
-        values = [numeric_value(token) for token in tokens]
-        if any(value is not None and not math.isfinite(value) for value in values):
-            raise ValueError("Covariates must be finite numeric values or missing")
+        values = covariate_values(key, names, tokens)
         if all(value is not None for value in values):
             complete[key] = values
     return complete
@@ -28,18 +27,7 @@ def load(args):
 def keep_samples(table, fam, output, report):
     if table is None:
         return []
-    keys = []
-    seen = set()
-    with fam.open(encoding="utf-8") as stream:
-        for line in stream:
-            fields = line.split()
-            if not fields:
-                continue
-            key = tuple(fields[:2])
-            if len(fields) != 6 or key in seen:
-                raise ValueError("Invalid FAM row or duplicate sample")
-            seen.add(key)
-            keys.append(key)
+    keys = [tuple(fields[:2]) for fields in fam_fields(fam)]
     selected = [key for key in keys if key in table]
     if not selected:
         raise ValueError("No genotype samples with complete external covariates")
@@ -80,8 +68,30 @@ def design(args, fam, eigenvec, table):
     return rows, names, matrix
 
 
-def write_plink(args, fam, eigenvec, table, output):
+def _plink_scale(values):
+    # PLINK 1.9 also treats -9 as missing in covariates. Powers of two
+    # preserve binary precision and the fitted model's column space.
+    if -9.0 not in values:
+        return 1.0
+    for exponent in range(1, 53):
+        for factor in (2.0 ** exponent, 2.0 ** -exponent):
+            if all(v * factor != -9 and math.isfinite(v * factor)
+                   and (v * factor) / factor == v for v in values):
+                return factor
+    raise ValueError("Cannot safely encode PLINK covariate containing -9")
+
+
+def write_plink(args, fam, eigenvec, table, output, report=None):
     rows, names, matrix = design(args, fam, eigenvec, table)
+    factors = {}
+    for j, name in enumerate(names):
+        factor = _plink_scale([row[j] for row in matrix.values()])
+        if factor != 1:
+            factors[name] = factor
+            for row in matrix.values():
+                row[j] *= factor
+    if report is not None:
+        report["plink_covariate_multipliers"] = factors
     path = output / "association.covariates.tsv"
     with path.open("x", encoding="utf-8") as stream:
         stream.write("\t".join(["FID", "IID", *names]) + "\n")

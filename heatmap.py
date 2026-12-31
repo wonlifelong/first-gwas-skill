@@ -260,6 +260,38 @@ def _ticks(size: int, labels: list[str]) -> tuple[NDArray[np.float64], list[str]
     return positions + .5, [labels[i] if labels else str(i + 1) for i in positions]
 
 
+def _effect_ticks(names, flags):
+    """Choose labels in row order, reserving space for flagged features first."""
+    n = len(names)
+    priority = [i for i, name in enumerate(names) if name in flags]
+    if len(priority) > 40:
+        priority = [priority[i] for i in np.linspace(0, len(priority)-1, 40, dtype=int)]
+    selected = []
+    gap = math.ceil(n / 42)
+    for i in priority + np.linspace(0, n-1, min(n, 40), dtype=int).tolist():
+        if len(selected) == 40:
+            break
+        if all(abs(i-j) >= gap for j in selected):
+            selected.append(i)
+    return sorted(selected)
+
+
+def _diagnostic_strip(ax, names, flags):
+    """Fixed column positions carry meaning even in monochrome exports."""
+    ax.set_label("fit diagnostics")
+    ax.set_xlim(0, 4)
+    ax.set_xticks(np.arange(4) + .5, list("SNFU"), fontweight="bold")
+    ax.tick_params(axis="x", top=True, labeltop=True, bottom=False, labelbottom=False, length=0)
+    ax.tick_params(axis="y", left=False, labelleft=False)
+    ax.set_facecolor("#f2f3f5")
+    for spine in ax.spines.values():
+        spine.set_visible(False)
+    for col, (code, color) in enumerate(zip("SNFU", ("#0072B2", "#D55E00", "#332288", "#009E73"))):
+        indices = [i for i, name in enumerate(names) if code in flags.get(name, "")]
+        ax.barh(np.asarray(indices) + .5, .8, height=.8, left=col+.1,
+                color=color, linewidth=0, antialiased=False, label=code)
+
+
 def heatmap_plot(args: Namespace, provenance: dict[str, Any]) -> Figure:
     """Render a validated heatmap and record dimensions, missingness and styling."""
     data = read_heatmap(args.input, args.input_format, args.labels, metadata=provenance)
@@ -273,14 +305,28 @@ def heatmap_plot(args: Namespace, provenance: dict[str, Any]) -> Figure:
         "colormap": cmap, "vmin": minimum, "vmax": maximum,
     }
 
-    fig, ax = plt.subplots(figsize=(8, 7), layout="constrained")
+    effects = data.input_format == "effects"
+    strip = effects and provenance["model_diagnostics"]["available"]
+    if effects:
+        # Leave room for 40 labels and at least two pixels per row at 100 dpi.
+        height = max(9, 2 + rows * .024)
+        fig = plt.figure(figsize=(10, height), layout="constrained")
+        if strip:
+            ax, side = fig.subplots(1, 2, sharey=True, gridspec_kw={"width_ratios": [7, 1]})
+        else:
+            ax = fig.subplots()
+    else:
+        fig, ax = plt.subplots(figsize=(8, 7), layout="constrained")
     try:
         if visible_missing.any():
             missing_layer = np.ma.masked_where(~visible_missing, np.ones(data.values.shape))
             ax.pcolormesh(missing_layer, cmap=ListedColormap([MISSING_COLOR]))
         mesh = ax.pcolormesh(np.ma.array(data.values, mask=data.missing | hidden),
                              cmap=cmap, vmin=minimum, vmax=maximum)
-        colorbar = fig.colorbar(mesh, ax=ax, pad=.04, shrink=.87)
+        flags = data.diagnostic_flags or {}
+        if strip:
+            _diagnostic_strip(side, data.rows, flags)
+        colorbar = fig.colorbar(mesh, ax=[ax, side] if strip else ax, pad=.04, shrink=.87)
         colorbar.solids.set_rasterized(False)
         colorbar.set_label({"ld": "LD r²", "effects": "Effect"}.get(data.input_format, "Value"))
         if visible_missing.any():
@@ -289,14 +335,31 @@ def heatmap_plot(args: Namespace, provenance: dict[str, Any]) -> Figure:
                                frameon=False, fontsize=8)
         ax.set_xticks(*_ticks(columns, data.columns),
                       rotation=90 if data.columns or columns > 20 else 0)
-        flags = data.diagnostic_flags or {}
-        row_labels = [f"{name} [{flags[name]}]" if name in flags else name for name in data.rows]
-        ax.set_yticks(*_ticks(rows, row_labels))
-        if data.diagnostic_caption:
-            fig.supxlabel(data.diagnostic_caption, fontsize=theme.TICK_SIZE)
+        if effects:
+            chosen = _effect_ticks(data.rows, flags)
+            sampled = len(chosen) < rows
+            labels = []
+            for i in chosen:
+                name = data.rows[i]
+                label = f"{name} [{flags[name]}]" if name in flags else name
+                labels.append(f"{i+1}  {label}" if sampled else label)
+            ax.set_yticks(np.asarray(chosen) + .5, labels)
+            if sampled:
+                provenance["heatmap"]["row_map"] = [
+                    (i, name, flags.get(name, "")) for i, name in enumerate(data.rows, 1)]
+        else:
+            ax.set_yticks(*_ticks(rows, data.rows))
+        caption = data.diagnostic_caption
+        if strip:
+            caption = "     ".join(
+                f"[{code}] {label} ({sum(code in value for value in flags.values())})"
+                for code, label in zip("SNFU", ("Singular fit", "Nonconverged", "Fit failed", "Unassessed"))
+            )
+        if caption:
+            fig.supxlabel(caption, fontsize=theme.TICK_SIZE)
         theme.apply_publication_style(ax)
         ax.tick_params(axis="both", length=0)
-        ax.set_aspect("equal" if rows == columns else "auto")
+        ax.set_aspect("equal" if rows == columns and not effects else "auto")
         ax.invert_yaxis()
         if args.title:
             ax.set_title(args.title, pad=12)

@@ -361,6 +361,12 @@ stopifnot(check(0, msg="boundary (singular) fit: see help('isSingular')") == "co
                             self.assertEqual(list(marked[:, 1].round(3)), [2., 1., .301])
                     else:
                         self.assertEqual(meta["heatmap"]["missing_cells"], 4)
+                        fig.canvas.draw()
+                        strips = [a for a in fig.axes if a.get_label() == "fit diagnostics"]
+                        self.assertEqual(len(strips), int(not legacy))
+                        if not legacy:
+                            self.assertEqual([[bar.get_y() + bar.get_height()/2 for bar in group]
+                                              for group in strips[0].containers], [[.5], [.5], [1.5], [3.5]])
                         labels = [tick.get_text() for tick in ax.get_yticklabels()]
                         self.assertEqual(labels[:2], ["A", "B"] if legacy else ["A [SN]", "B [F]"])
                     self.assertEqual(path.read_bytes(), original)

@@ -4,7 +4,7 @@ import json
 import os
 import sqlite3
 import tempfile
-from decimal import Decimal, localcontext
+from decimal import Decimal, MIN_EMIN, Underflow, localcontext
 from pathlib import Path
 from io_utils import association_header, additive_records
 
@@ -61,6 +61,8 @@ def adjust(
             bonf_hits = bh_hits = 0
             with localcontext() as context:
                 context.prec = 50
+                context.Emin = MIN_EMIN
+                context.traps[Underflow] = True
                 previous = Decimal(1)
                 rank = count
                 for index, token in db.execute("SELECT id, p FROM tests WHERE p IS NOT NULL ORDER BY p COLLATE DECIMAL DESC"):
@@ -82,6 +84,8 @@ def adjust(
                 os.fsync(stream.fileno())
             # Same-filesystem hard link publishes only a complete file and never overwrites.
             os.link(staged, output)
+        except Underflow as exc:
+            raise ValueError("P value exceeds supported adjustment range") from exc
         finally:
             db.close()
     return dict(valid_tests=count, missing_tests=total-count, alpha=str(alpha),

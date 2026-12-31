@@ -174,3 +174,115 @@ class HeatmapTests(unittest.TestCase):
                     self.assertEqual(cli(*command).returncode, 1)
                     self.assertFalse(output.exists())
                     self.assertEqual(sidecar.read_bytes(), metadata)
+
+    def effects_table(self, n, flags, legacy=False):
+        path = self.root / "effects.tsv"
+        records = ["FEATURE EXPOSURE CONTRAST BETA P Q N STATUS FIT_STATUS CONVERGENCE_STATUS SINGULAR"]
+        for i in range(1, n+1):
+            code = flags.get(i, "")
+            if code == "F":
+                result = "NA NA NA 12 failed fit_failed not_applicable NA"
+            else:
+                conv = "nonconverged" if "N" in code else "converged"
+                singular = "TRUE" if "S" in code else "NA" if "U" in code else "FALSE"
+                result = f"{i-20} .1 .2 12 ok fitted {conv} {singular}"
+            records.append(f"ASV{i} x b {result}")
+        path.write_text("".join("\t".join(r.split()[:8 if legacy else 11])+"\n" for r in records))
+        return SimpleNamespace(input=path, input_format="effects", labels="none", scale="auto",
+                               triangle="full", title=None)
+
+    def test_effect_strip_rendered_coordinates(self):
+        import io
+        from contextlib import redirect_stderr
+        for n in (39, 40, 41, 100, 500, 1000):
+            with self.subTest(n=n), redirect_stderr(io.StringIO()):
+                flags = {1: "SN", n//2: "F", n: "U"}
+                if n > 40:
+                    flags[40] = "N"
+                if n >= 500:
+                    flags.update({i: "S" for i in range(75, 175)})
+                args = self.effects_table(n, flags)
+                original = args.input.read_bytes()
+                meta = {}
+                fig = heatmap_plot(args, meta)
+                try:
+                    fig.canvas.draw()
+                    main, side, scale = fig.axes
+                    pixels = np.asarray(fig.canvas.buffer_rgba())
+                    self.assertEqual([t.get_text() for t in side.get_xticklabels()], list("SNFU"))
+                    self.assertLess(main.bbox.x1, side.bbox.x0)
+                    self.assertLess(side.bbox.x1, scale.bbox.x0)
+                    legend = scale.get_legend().get_window_extent()
+                    self.assertFalse(legend.overlaps(side.bbox))
+                    self.assertFalse(legend.overlaps(fig.texts[-1].get_window_extent()))
+                    labels = main.get_yticklabels()
+                    boxes = [t.get_window_extent() for t in labels]
+                    self.assertFalse(any(a.overlaps(b) for a, b in zip(boxes, boxes[1:])))
+                    if n in (41, 100):
+                        self.assertTrue(any("ASV40 [N]" in t.get_text() for t in labels))
+                    if n > 40:
+                        self.assertEqual(meta["heatmap"]["row_map"],
+                                         [(i, f"ASV{i}", flags.get(i, "")) for i in range(1, n+1)])
+                    mesh = main.collections[-1]
+                    self.assertEqual(mesh.get_cmap().name, "RdBu_r")
+                    expected = np.arange(1., n+1) - 20
+                    expected[n//2-1] = np.nan
+                    np.testing.assert_array_equal(mesh.get_array().filled(np.nan).ravel(), expected)
+                    for j, (code, bars) in enumerate(zip("SNFU", side.containers)):
+                        targets = sorted(i for i, codes in flags.items() if code in codes)
+                        self.assertEqual(len(bars), len(targets))
+                        for i, bar in zip(targets, bars):
+                            x, y = bar.get_bbox().get_points().mean(axis=0)
+                            np.testing.assert_allclose([x, y], [j+.5, i-.5])
+                            px, py = side.transData.transform((x, y))
+                            self.assertAlmostEqual(py, main.transData.transform((.5, i-.5))[1])
+                            rgb = pixels[len(pixels)-1-int(py), int(px), :3]
+                            np.testing.assert_allclose(rgb, np.array(bar.get_facecolor()[:3])*255, atol=1)
+                    self.assertEqual(original, args.input.read_bytes())
+                finally:
+                    plt.close(fig)
+
+    def test_asv40_single_warning_across_sampling_boundary(self):
+        for n in (40, 41, 100):
+            fig = heatmap_plot(self.effects_table(n, {40: "N"}), {})
+            fig.canvas.draw()
+            main, side, _ = fig.axes
+            self.assertTrue(any(t.get_text().endswith("ASV40 [N]") for t in main.get_yticklabels()))
+            self.assertEqual(len(side.patches), 1)
+            np.testing.assert_allclose(side.patches[0].get_bbox().get_points().mean(axis=0), [1.5, 39.5])
+            plt.close(fig)
+
+    def test_effect_exports_and_row_table(self):
+        for suffix in ("png", "pdf", "svg"):
+            args = self.effects_table(100, {40: "N"})
+            out = self.root / f"effects.{suffix}"
+            command = ("plot.py", "heatmap", "--input", args.input, "--input-format", "effects",
+                       "--dpi", "100", "--out", out)
+            table = Path(str(out)+".rows.tsv")
+            table.write_text("existing")
+            self.assertNotEqual(cli(*command).returncode, 0)
+            self.assertEqual(table.read_text(), "existing")
+            self.assertFalse(out.exists())
+            table.unlink()
+            result = cli(*command)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            lines = table.read_text().splitlines()
+            self.assertEqual(len(lines), 101)
+            self.assertEqual(lines[40], "40\tASV40\tN")
+            if suffix == "png":
+                rgb = plt.imread(out)[:, :, :3]
+                self.assertTrue(np.any(np.all(np.isclose(rgb, [213/255, 94/255, 0]), axis=2)))
+            elif suffix == "svg":
+                self.assertIn("#d55e00", out.read_text(encoding="utf8").lower())
+            else:
+                self.assertTrue(out.read_bytes().startswith(b"%PDF-"))
+
+    def test_normal_and_legacy_effects(self):
+        for legacy in (True, False):
+            fig = heatmap_plot(self.effects_table(100, {}, legacy), {})
+            fig.canvas.draw()
+            strips = [a for a in fig.axes if a.get_label() == "fit diagnostics"]
+            self.assertEqual(len(strips), int(not legacy))
+            if strips:
+                self.assertFalse(strips[0].patches)
+            plt.close(fig)

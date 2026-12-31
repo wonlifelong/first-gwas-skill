@@ -130,6 +130,44 @@ class PlantPlinkTests(unittest.TestCase):
         if "PLINK v1.9" not in version.stdout:
             raise RuntimeError("PLINK 1.9 required: " + version.stdout)
 
+    def test_real_plink_preserves_minus_nine_covariates(self):
+        import covariates
+        with tempfile.TemporaryDirectory(prefix="PLINK covariates ") as directory:
+            root = Path(directory)
+            for model in ("linear", "logistic"):
+                dummy = ["--dummy", "240", "50"]
+                if model == "linear":
+                    dummy.append("scalar-pheno")
+                subprocess.run([self.plink, *dummy, "--seed", "251", "--make-bed", "--out", model],
+                               check=True, capture_output=True, cwd=root)
+                fam = root/(model+".fam")
+                ids = [tuple(line.split()[:2]) for line in fam.read_text().splitlines()]
+                pcs = root/"pcs"
+                pcs.write_text("".join(f"{a} {b}\n" for a, b in reversed(ids)))
+                reference = []
+                for shift in (0, 10):
+                    folder = root/f"{model}-{shift}"
+                    folder.mkdir()
+                    table = {key: [float((-9 if i == 0 else i % 7)+shift)] for i, key in enumerate(ids)}
+                    args = SimpleNamespace(pcs=0, model=model, covar_cols=["temp"])
+                    report = {}
+                    path = covariates.write_plink(args, fam, pcs, table, folder, report)
+                    self.assertEqual(report["plink_covariate_multipliers"], {} if shift else {"temp": 2.})
+                    self.assertEqual(table[ids[0]][0], -9+shift)
+                    subprocess.run([self.plink, "--bfile", model, "--covar", str(path),
+                                    "--allow-no-sex", "--"+model, "hide-covar", "--out", str(folder/"fit")],
+                                   cwd=root, capture_output=True, check=True)
+                    rows = (folder/("fit.assoc."+model)).read_text().splitlines()[1:]
+                    self.assertEqual(len(rows), 50)
+                    self.assertEqual({r.split()[5] for r in rows}, {"240"})
+                    estimates = [(float(r.split()[6]), float(r.split()[8])) for r in rows]
+                    if shift:
+                        for pair, expected in zip(estimates, reference):
+                            for value, ref in zip(pair, expected):
+                                self.assertAlmostEqual(value, ref, delta=abs(ref)*.001)
+                    else:
+                        reference = estimates
+
     def test_real_plink_25_chromosomes_and_original_demos(self):
         with tempfile.TemporaryDirectory(prefix="GWAS plant ") as directory:
             root = Path(directory)

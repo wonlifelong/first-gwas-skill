@@ -2,6 +2,8 @@
 import math
 from statistics import NormalDist
 
+from io_utils import fam_fields
+
 
 def phenotype_value(token):
     if token.upper() in {"NA", "NAN", ".", "-9", ""}:
@@ -13,17 +15,7 @@ def phenotype_value(token):
 
 
 def fam_phenotypes(path):
-    rows, seen = [], set()
-    with path.open(encoding="utf-8-sig") as stream:
-        for line in stream:
-            fields = line.split()
-            if not fields:
-                continue
-            if len(fields) != 6 or tuple(fields[:2]) in seen:
-                raise ValueError("Invalid FAM row or duplicate FID/IID")
-            seen.add(tuple(fields[:2]))
-            rows.append((tuple(fields[:2]), phenotype_value(fields[5])))
-    return rows
+    return [(tuple(fields[:2]), phenotype_value(fields[5])) for fields in fam_fields(path)]
 
 
 def rank_int(values):

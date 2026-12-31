@@ -63,10 +63,15 @@ def _prepare(o: IsolateOptions):
     order["structure_columns"] = check_ids(ids, columns, "structure columns")
     index = [columns.index(i) for i in ids]
     matrix = np.array([[number(rows[i][j]) for j in index] for i in ids])
-    if not np.allclose(matrix, matrix.T, atol=1e-8, rtol=0):
+    # Check K relative to its scale, without changing the backend input.
+    kinship = o.structure_format == "kinship"
+    scale = float(np.max(np.abs(matrix))) if kinship else 1.
+    checked = matrix / scale if scale else matrix
+    tolerance = 64 * n * np.finfo(float).eps if kinship else 1e-8
+    if not np.allclose(checked, checked.T, atol=tolerance, rtol=0):
         raise ValueError("Structure matrix must be symmetric")
-    if o.structure_format == "kinship":
-        if np.trace(matrix) <= 0 or np.linalg.eigvalsh(matrix).min() < -1e-8:
+    if kinship:
+        if np.trace(checked) <= 0 or np.linalg.eigvalsh(checked).min() < -tolerance:
             raise ValueError("Kinship must be positive semidefinite")
     elif matrix.min() < 0 or not np.allclose(matrix.diagonal(), 0, atol=1e-8):
         raise ValueError("Distance must be nonnegative with zero diagonal")

@@ -10,20 +10,29 @@ from typing import Iterator, Protocol, TextIO
 DEFAULT_THRESHOLD = 5e-8
 
 
+def fam_fields(path):
+    """Validate IDs without parsing the phenotype, which can be replaced."""
+    seen = set()
+    with Path(path).open(encoding="utf-8") as stream:
+        for line in stream:
+            if line.startswith("\ufeff"):
+                raise ValueError(f"{path}: FAM has a BOM; save a copy as UTF-8 without BOM for PLINK")
+            fields = line.split()
+            if not fields:
+                continue
+            key = tuple(fields[:2])
+            if len(fields) != 6 or key in seen:
+                raise ValueError("Invalid FAM row or duplicate FID/IID")
+            seen.add(key)
+            yield fields
+
+
 def inspect(prefix: str | Path) -> tuple[int, int]:
     """Validate PLINK BED/BIM/FAM files and return sample and variant counts."""
     for ext in (".bed", ".bim", ".fam"):
         if not Path(str(prefix) + ext).is_file():
             raise ValueError(f"Missing {prefix}{ext}")
-    ids = set()
-    with open(str(prefix) + ".fam", encoding="utf-8") as f:
-        for line in f:
-            row = line.split()
-            if not row:
-                continue
-            if len(row) != 6 or tuple(row[:2]) in ids:
-                raise ValueError("Invalid FAM row or duplicate FID/IID")
-            ids.add(tuple(row[:2]))
+    sample_count = sum(1 for _ in fam_fields(str(prefix) + ".fam"))
     bim = Path(str(prefix) + ".bim")
     variants = 0
     variant_ids = set()
@@ -51,9 +60,9 @@ def inspect(prefix: str | Path) -> tuple[int, int]:
     with bed.open("rb") as f:
         if f.read(3) != bytes([108, 27, 1]):
             raise ValueError("Expected SNP-major PLINK BED")
-    if not ids or not variants or bed.stat().st_size != 3 + ((len(ids)+3)//4)*variants:
+    if not sample_count or not variants or bed.stat().st_size != 3 + ((sample_count+3)//4)*variants:
         raise ValueError("Empty or inconsistent genotype files")
-    return len(ids), variants
+    return sample_count, variants
 
 
 class AssociationHeader(list[str]):

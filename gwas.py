@@ -194,7 +194,7 @@ def _run_plink(a, report, exe, version, settings, source, counts, phenotype_rows
         phenotype_args = ["--pheno", "phenotype.int.tsv", "--pheno-name", "INT"]
     covar_path = "structure.eigenvec"
     if covariate_table is not None:
-        covar_path = covariates.write_plink(a, retained_fam, eigenvec, covariate_table, a.out).name
+        covar_path = covariates.write_plink(a, retained_fam, eigenvec, covariate_table, a.out, report).name
         report["artifacts"]["covariates"] = str((a.out/covar_path).resolve())
     else:
         covariates.design(a, retained_fam, eigenvec, None)

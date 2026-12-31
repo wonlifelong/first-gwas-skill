@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Any
 
 from diagnose import scan_log
-from io_utils import DEFAULT_THRESHOLD, additive_records, association_header, inspect
+from io_utils import DEFAULT_THRESHOLD, additive_records, association_header, fam_fields, inspect
 from multiple_testing import adjust
 from phenotype import distribution
 
@@ -48,6 +48,16 @@ def numeric_value(token: str, *, allow_plink_minus9: bool = False) -> float | No
     return None if allow_plink_minus9 and value == -9 else value
 
 
+def covariate_values(key, names, tokens):
+    values = []
+    for name, token in zip(names, tokens):
+        value = numeric_value(token)
+        if value is not None and not math.isfinite(value):
+            raise ValueError(f"Nonfinite covariate {name} for FID/IID {key}")
+        values.append(value)
+    return values
+
+
 def dependent_covariates(names: Sequence[str], rows: Iterable[Sequence[float]]) -> list[str]:
     """Check numerical rank with an intercept and unit-scaled covariate columns."""
     basis = [[1 / math.sqrt(len(rows))] * len(rows)]
@@ -83,8 +93,7 @@ def dependent_covariates(names: Sequence[str], rows: Iterable[Sequence[float]]) 
 def inputs(args: argparse.Namespace) -> dict[str, Any]:
     """Audit genotype, phenotype and covariate alignment and model suitability."""
     samples, variants = inspect(args.bfile)
-    with Path(args.bfile + ".fam").open(encoding="utf-8-sig") as stream:
-        ids = {tuple(row.split()[:2]) for row in stream if row.strip()}
+    ids = {tuple(fields[:2]) for fields in fam_fields(args.bfile + ".fam")}
     phenotypes = sample_table(args.pheno, [args.trait])
     matched = ids.intersection(phenotypes)
     eligible = set()
@@ -101,9 +110,9 @@ def inputs(args: argparse.Namespace) -> dict[str, Any]:
     if args.covar:
         covars = sample_table(args.covar, args.covar_cols)
         complete_covars = {}
-        for key in sorted(eligible.intersection(covars)):
-            row = [numeric_value(value) for value in covars[key]]
-            if all(value is not None and math.isfinite(value) for value in row):
+        for key in sorted(covars):
+            row = covariate_values(key, args.covar_cols, covars[key])
+            if key in eligible and None not in row:
                 complete_covars[key] = row
         eligible = complete_covars.keys()
     report["complete_samples"] = len(eligible)
