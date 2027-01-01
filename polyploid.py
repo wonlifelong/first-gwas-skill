@@ -7,6 +7,7 @@ from typing import Any
 
 from dosage_preflight import PolyploidOptions, Study, prepare
 from gwaspoly_backend import ADAPTER, VERSION, run_backend
+from io_utils import file_sha256
 from polyploid_results import publish
 
 
@@ -62,6 +63,7 @@ def execute(options: PolyploidOptions) -> dict[str, Any]:
         run_backend(options, study, report)
         stage = "results"
         publish(out, study, report)
+        report["result_sha256"] = file_sha256(out/"association.tsv")
         report["published"] = True
     except (OSError, RuntimeError, ValueError, ArithmeticError) as exc:
         report.update(status="error", failed_stage=stage, error=str(exc))

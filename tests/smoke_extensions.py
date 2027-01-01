@@ -1,9 +1,12 @@
 """Linux CI integration: real PLINK INT, required real GEMMA, annotation and Slurm."""
 import json
+import hashlib
 from pathlib import Path
 import shutil
 import subprocess
 import sys
+
+from check_diploid import check_gemma, check_plink
 
 
 def main():
@@ -61,12 +64,17 @@ def main():
     assert plant_report["status"] == "success"
     assert "retained" in plant_report["counts"] and "unrelated" not in plant_report["counts"]
     assert plant_report["analysis_settings"]["relatedness"] == "keep"
+    for name in ("bed", "bim", "fam"):
+        assert plant_report["input_sha256"][name] == hashlib.sha256(plant.with_suffix("."+name).read_bytes()).hexdigest()
+    assert plant_report["result_sha256"] == hashlib.sha256(Path(plant_report["artifacts"]["association"]).read_bytes()).hexdigest()
     plant_log = (root/"plant-plink"/"loose.log").read_text()
     assert "--chr-set 25" in plant_log and "--autosome" not in plant_log
     assert not (root/"plant-plink"/"removed.tsv").exists()
     assert plant_report["covariate_samples"]["excluded"] == 1
     assert Path(plant_report["artifacts"]["corrected"]).is_file()
     assert "batch" in Path(plant_report["artifacts"]["covariates"]).read_text().splitlines()[0]
+    check_plink(root/"plant-plink"/"retained", plant_report["artifacts"]["covariates"],
+                plant_report["artifacts"]["association"])
     original = source.with_suffix('.fam').read_bytes()
     transformed = json.loads(run('gwas.py', '--plink', 'plink1.9', 'run', '--bfile', source,
                                  '--out', root/'int-demo', '--model', 'linear', '--pcs', 3,
@@ -87,6 +95,9 @@ def main():
                             '--out', root/'gemma-demo', '--model', 'linear', '--pcs', 3,
                             '--backend', 'gemma', '--transform', 'int', '--json'))
     assert report['status'] == 'success' and report['backend'] == 'gemma'
+    assert report["input_sha256"] == plant_report["input_sha256"]
+    for name, digest in report["artifact_sha256"].items():
+        assert digest == hashlib.sha256(Path(report["artifacts"][name]).read_bytes()).hexdigest()
     import numpy as np
     kinship = np.loadtxt(report['artifacts']['kinship'])
     n = report['counts']['qc']['samples']
@@ -95,6 +106,7 @@ def main():
     np.testing.assert_allclose(kinship, kinship.T, atol=1e-6)
     assert np.linalg.eigvalsh(kinship).min() >= -1e-5
     association = Path(report['artifacts']['association'])
+    check_gemma(root/'gemma-demo'/'qc', report['artifacts']['covariates'], kinship, association)
     audited = json.loads(run('audit.py', 'results', association, '--threshold', '.5'))
     assert audited['source_format'] == 'gemma_wald' and audited['valid_tests'] > 0
     run('stress.py', '--association', association, '--out', root/'gemma-evidence.json')

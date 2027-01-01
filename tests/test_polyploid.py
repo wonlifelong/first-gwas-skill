@@ -1,5 +1,6 @@
 """Synthetic tetraploid inputs and the R/publication boundary."""
 import csv
+import hashlib
 import json
 import math
 import os
@@ -135,6 +136,7 @@ class PolyploidTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             execute(opt)
         path = opt.out/"association.tsv"
+        self.assertEqual(report["result_sha256"], hashlib.sha256(path.read_bytes()).hexdigest())
         with path.open() as stream:
             rows = list(csv.DictReader(stream, delimiter="\t"))
         self.assertEqual(Decimal(rows[0]["P"]), Decimal("1e-500"))
@@ -231,6 +233,7 @@ class PolyploidTests(unittest.TestCase):
         self.assertGreater(max(abs(beta-ols) for beta, _, ols in reference.values()), 0.1)
         scores = {key: (float(score), float(beta)) for key, score, beta, _ in read(out/"scores.tsv")[1:]}
         columns, *rows = read(out/"association.tsv")
+        self.assertEqual(report["result_sha256"], hashlib.sha256((out/"association.tsv").read_bytes()).hexdigest())
         self.assertEqual(columns, "CHR BP SNP P TEST REF ALT BETA N".split())
         self.assertEqual(len(rows), 4)
         for i, (row, marker) in enumerate(zip(rows, markers[:4]), 1):

@@ -25,6 +25,7 @@ from io_utils import (
     AssociationHeader as AssociationHeader,
     additive_records as additive_records,
     association_header as association_header,
+    file_sha256,
     inspect as inspect,
     summarize_association as summarize_association,
 )
@@ -89,17 +90,34 @@ def _execute(a: argparse.Namespace, report: dict[str, Any]) -> None:
     settings = configure(a)
     if not 0 < a.alpha < 1:
         raise ValueError("--alpha must be between 0 and 1")
-    covariate_table = covariates.load(a)
     report["analysis_settings"] = settings
     report["threshold"] = a.threshold
     report["transform"] = dict(method=transform, enabled=transform != "none")
     report["backend"] = getattr(a, "backend", "plink")
     exe, version = _plink_version(a.plink)
+    report["plink_version"] = version.strip()
+    if a.command == "run":
+        report["input_sha256"] = _input_hashes(a, Path(a.bfile).resolve())
+    covariate_table = covariates.load(a)
     source, counts, phenotype_rows = _input_preflight(a, report, covariate_table)
     if getattr(a, "backend", "plink") == "gemma":
         run_gemma(a, report, exe, version)
-        return
-    _run_plink(a, report, exe, version, settings, source, counts, phenotype_rows, covariate_table)
+    else:
+        _run_plink(a, report, exe, version, settings, source, counts, phenotype_rows, covariate_table)
+    report["failed_step"] = "provenance"
+    source_path = Path(source) if a.command == "run" else a.out / "demo"
+    if _input_hashes(a, source_path) != report["input_sha256"]:
+        raise ValueError("Genotype, phenotype or covariate inputs changed during analysis")
+    report["artifact_sha256"] = {name: file_sha256(report["artifacts"][name])
+                                 for name in ("association", "corrected", "kinship", "covariates")
+                                 if name in report["artifacts"]}
+    report["result_sha256"] = report["artifact_sha256"]["association"]
+
+
+def _input_hashes(args, prefix):
+    paths = {name: str(prefix) + "." + name for name in ("bed", "bim", "fam")}
+    paths.update({name: getattr(args, name, None) for name in ("pheno", "covar")})
+    return {name: file_sha256(path) for name, path in paths.items() if path is not None}
 
 
 def _plink_version(plink: str) -> tuple[str, str]:
@@ -164,6 +182,7 @@ def _run_plink(a, report, exe, version, settings, source, counts, phenotype_rows
         run(*args, "--seed", "251", "--make-bed", "--out", "demo")
         source = "demo"
         counts = inspect(a.out/source)
+        report["input_sha256"] = _input_hashes(a, a.out/source)
     keep_args = covariates.keep_samples(
         covariate_table, Path(source + ".fam"), a.out, report) if a.command == "run" else []
     record("input", counts)
@@ -198,6 +217,7 @@ def _run_plink(a, report, exe, version, settings, source, counts, phenotype_rows
         report["artifacts"]["covariates"] = str((a.out/covar_path).resolve())
     else:
         covariates.design(a, retained_fam, eigenvec, None)
+        report["artifacts"]["covariates"] = str(eigenvec.resolve())
     run("--bfile",retained,*phenotype_args,"--covar",covar_path,"--allow-no-sex",
         "--"+a.model,"hide-covar","--adjust","--out","association")
     _summarize_plink(a, report)
