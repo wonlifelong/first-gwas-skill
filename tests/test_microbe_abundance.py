@@ -552,6 +552,26 @@ stopifnot(check(0, msg="boundary (singular) fit: see help('isSingular')") == "co
                 with (opt.out/"abundance.tsv").open() as stream:
                     rows = list(csv.DictReader(stream, delimiter="\t"))
                 self.assertEqual(len(rows), 3)
+                if not ran:
+                    # Independently fit the positive-count fixture with base R.
+                    # All retained features are positive, so zero handling is irrelevant.
+                    reference = subprocess.run([
+                        "Rscript", "--vanilla", "-e",
+                        'a <- read.delim("community.tsv", row.names=1); '
+                        'd <- read.delim("design.tsv", row.names=1); '
+                        'stopifnot(identical(rownames(a), rownames(d)), all(a > 0)); '
+                        'y <- log2(a / rowSums(a)); '
+                        'for (i in seq_len(ncol(y))) { '
+                        'd$y <- y[, i]; fit <- lm(y ~ ., data=d); '
+                        's <- coef(summary(fit))["x0", ]; '
+                        'cat(s[1], s[4], "\\n", sep="\\t") }',
+                    ], cwd=opt.out, text=True, capture_output=True, check=True)
+                    estimates = [tuple(map(float, line.split()))
+                                 for line in reference.stdout.splitlines() if line.strip()]
+                    self.assertEqual(len(estimates), len(rows))
+                    for row, (beta, p) in zip(rows, estimates):
+                        self.assertAlmostEqual(float(row["BETA"]), beta, delta=1e-6)
+                        self.assertAlmostEqual(float(row["P"]), p, delta=1e-6)
                 for row in rows:
                     self.assertEqual(row["STATUS"], "ok")
                     self.assertEqual(row["FIT_STATUS"], "fitted")

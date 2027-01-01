@@ -1,14 +1,17 @@
 import json
+import hashlib
 import os
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 import numpy as np
 
 from gwas import DEFAULT_THRESHOLD, summarize_association
+import gwas
 from stress import audit, fit, read_input
 from maize_example import prepare
 
@@ -208,6 +211,25 @@ class InputAuditTests(unittest.TestCase):
                      self.phenotype, "--trait", "trait", "--model", model, *args)
         self.assertEqual(result.returncode, expected_code, result.stdout)
         return json.loads(result.stdout)
+
+    def test_runner_rejects_inputs_changed_during_analysis(self):
+        self.phenotype.write_text("FID IID trait\na a 1\nb b 2\nc c 3\nd d 4\n")
+        args = gwas.parse_args(["run", "--bfile", str(self.prefix), "--pheno", str(self.phenotype),
+                                "--trait", "trait", "--model", "linear", "--pcs", "1",
+                                "--out", str(self.prefix.parent/"out")])
+        before = hashlib.sha256(self.phenotype.read_bytes()).hexdigest()
+
+        def mutate(*unused):
+            self.phenotype.write_text("FID IID trait\na a 1\nb b 2\nc c 3\nd d 5\n")
+
+        report = {"counts": {}, "artifacts": {}}
+        with patch("gwas._plink_version", return_value=("plink", "PLINK v1.9")), \
+             patch("gwas._run_plink", side_effect=mutate):
+            with self.assertRaisesRegex(ValueError, "inputs changed during analysis"):
+                gwas.execute(args, report=report)
+        self.assertEqual(report["input_sha256"]["pheno"], before)
+        self.assertEqual(report["failed_step"], "provenance")
+        self.assertNotIn("result_sha256", report)
 
     def test_tsv_blank_and_numeric_missing_values(self):
         self.phenotype.write_text("FID\tIID\ttrait\na\ta\t\nb\tb\t-9.0\n"

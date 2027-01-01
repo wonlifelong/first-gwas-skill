@@ -1,6 +1,7 @@
 """Read and validate PLINK genotype metadata and association tables."""
 
 import heapq
+import hashlib
 import math
 import re
 from decimal import Decimal, InvalidOperation
@@ -8,6 +9,15 @@ from pathlib import Path
 from typing import Iterator, Protocol, TextIO
 
 DEFAULT_THRESHOLD = 5e-8
+
+
+def file_sha256(path: str | Path) -> str:
+    """Hash an input or result without loading large genotype files into memory."""
+    digest = hashlib.sha256()
+    with Path(path).open("rb") as stream:
+        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
 
 
 def inspect(prefix: str | Path) -> tuple[int, int]:
