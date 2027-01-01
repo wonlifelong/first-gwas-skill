@@ -1,4 +1,4 @@
-"""Linux CI integration: real PLINK INT, optional real GEMMA, annotation and Slurm."""
+"""Linux CI integration: real PLINK INT, required real GEMMA, annotation and Slurm."""
 import json
 from pathlib import Path
 import shutil
@@ -7,6 +7,8 @@ import sys
 
 
 def main():
+    if not shutil.which('gemma'):
+        raise SystemExit('Real GEMMA integration requires gemma on PATH')
     root = Path(sys.argv[1]).resolve()
     demo = root/'gwas-linear'/'demo'
     source = root/'extension-input'
@@ -80,24 +82,26 @@ def main():
                                 '--model', 'linear'))
     assert input_audit['status'] == 'success'
     assert input_audit['phenotype_distribution']['n'] == transformed['transform']['valid_n']
-    association = Path(transformed['artifacts']['association'])
-    if shutil.which('gemma'):
-        report = json.loads(run('gwas.py', '--plink', 'plink1.9', 'run', '--bfile', plant, '--profile', 'agriculture', '--chr-set', '25',
-                                '--pheno', phenotypes, '--trait', 'yield', '--covar', covariates, '--covar-cols', 'batch',
-                                '--out', root/'gemma-demo', '--model', 'linear', '--pcs', 3,
-                                '--backend', 'gemma', '--transform', 'int', '--json'))
-        assert report['status'] == 'success' and report['backend'] == 'gemma'
-        assert Path(report['artifacts']['kinship']).stat().st_size > 0
-        association = Path(report['artifacts']['association'])
-        audited = json.loads(run('audit.py', 'results', association, '--threshold', '.5'))
-        assert audited['source_format'] == 'gemma_wald' and audited['valid_tests'] > 0
-        run('stress.py', '--association', association, '--out', root/'gemma-evidence.json')
-        for kind in ('manhattan', 'qq'):
-            flags = ['--threshold', '.5'] if kind == 'manhattan' else []
-            run('plot.py', kind, '--input', association, '--out', root/(kind+'-gemma.png'), *flags)
-        print('Real GEMMA -gk 1 / -lmm 1 passed')
-    else:
-        print('GEMMA unavailable; native result parsing and downstream chain covered by unit tests')
+    report = json.loads(run('gwas.py', '--plink', 'plink1.9', 'run', '--bfile', plant, '--profile', 'agriculture', '--chr-set', '25',
+                            '--pheno', phenotypes, '--trait', 'yield', '--covar', covariates, '--covar-cols', 'batch',
+                            '--out', root/'gemma-demo', '--model', 'linear', '--pcs', 3,
+                            '--backend', 'gemma', '--transform', 'int', '--json'))
+    assert report['status'] == 'success' and report['backend'] == 'gemma'
+    import numpy as np
+    kinship = np.loadtxt(report['artifacts']['kinship'])
+    n = report['counts']['qc']['samples']
+    assert kinship.shape == (n, n)
+    assert np.isfinite(kinship).all()
+    np.testing.assert_allclose(kinship, kinship.T, atol=1e-6)
+    assert np.linalg.eigvalsh(kinship).min() >= -1e-5
+    association = Path(report['artifacts']['association'])
+    audited = json.loads(run('audit.py', 'results', association, '--threshold', '.5'))
+    assert audited['source_format'] == 'gemma_wald' and audited['valid_tests'] > 0
+    run('stress.py', '--association', association, '--out', root/'gemma-evidence.json')
+    for kind in ('manhattan', 'qq'):
+        flags = ['--threshold', '.5'] if kind == 'manhattan' else []
+        run('plot.py', kind, '--input', association, '--out', root/(kind+'-gemma.png'), *flags)
+    print('Real GEMMA -gk 1 / -lmm 1 passed')
     annotation = root/'synthetic.gff3'
     annotation.write_text(''.join(f'{i}\tsim\tgene\t1\t1000000000\t.\t+\t.\tID=g{i}\n'
                                   for i in range(1, 26)))
